@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>DOT ABYSS · 深渊放映室</title>
+<link rel="icon" href="data:,"><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="src/cinema.css">
+</head><body>
+<main class="reader-shell" data-view="characters">
+<section id="characterView" class="module-view">
+<nav id="nav"><button data-tab="首页" class="brand"><i></i> DOT ABYSS</button>
+<button data-tab="首页">首页</button><button data-tab="角色">角色</button><button data-tab="收藏">收藏</button><button data-tab="最近观看">最近观看</button>
+<span></span><button data-tab="资源管理">资源管理</button><button data-settings>设置</button></nav>
+<div id="content"><section id="hero"></section><section id="filters"></section><div id="grid">正在读取本地资源…</div></div>
+</section>
+<div hidden><div id="roomView"></div><button id="backToCharactersBtn"></button><button id="languageToggleBtn"></button><button id="roomLanguageToggleBtn"></button><button id="playerNameBtn"></button><button id="roomPlayerNameBtn"></button><div id="storyCount"></div><div id="storyList"></div><div id="characterGrid"></div></div>
+<section id="playView" class="module-view play-pane">
+<header id="top"><button id="backToRoomsBtn">‹　返回</button><strong id="now"></strong><span></span><button id="star">收藏</button><button id="lang"></button><button id="settingsBtn">设置</button></header>
+      <div id="settingsPanel" class="settings-panel" hidden>
+        <header class="settings-header">
+          <div>
+            <div id="storyTitle" class="story-title">DotAbyss</div>
+            <div id="storyMeta" class="muted"></div>
+          <button id="closeSettingsBtn">关闭</button>
+          </div>
+        </header>
+        <div class="toolbar-actions">
+          <label class="toggle-control" title="Show bottom progress bar">
+            <input id="showProgress" checked type="checkbox">
+            <span>控制栏</span>
+          </label>
+          <button id="fitBtn" title="Fit Live2D">适应</button>
+          <button id="aspect169Btn" title="让 Live2D 等比铺满当前显示区域" aria-pressed="false">铺满</button>
+          <button id="reloadBtn" title="Reload story">重播</button>
+        </div>
+        <label class="mosaic-toggle">
+          <span>动态马赛克</span><kbd aria-hidden="true">M</kbd>
+          <input id="mosaicMode" type="checkbox" role="switch" aria-keyshortcuts="M">
+        </label>
+        <div class="volume-controls">
+          <div class="vol-group">
+            <span class="vol-label">音乐</span>
+            <input type="range" id="vol-bgm" class="vol-slider" min="0" max="1" step="0.01" value="1.0">
+            <span id="vol-bgm-txt" class="vol-num">70%</span>
+          </div>
+          <div class="vol-group">
+            <span class="vol-label">音效</span>
+            <input type="range" id="vol-se" class="vol-slider" min="0" max="1" step="0.01" value="1.0">
+            <span id="vol-se-txt" class="vol-num">80%</span>
+          </div>
+          <div class="vol-group">
+            <span class="vol-label">语音</span>
+            <input type="range" id="vol-voice" class="vol-slider" min="0" max="1" step="0.01" value="1.0">
+            <span id="vol-voice-txt" class="vol-num">90%</span>
+          </div>
+          <div class="vol-group">
+            <span class="vol-label">对白透明度</span>
+            <input type="range" id="textOpacity" class="vol-slider" min="0" max="1" step="0.01" value="0.82">
+            <span id="textOpacityTxt" class="vol-num">82%</span>
+          </div>
+          <div class="vol-group"><span class="vol-label">对白字号</span>
+          <input type="range" class="vol-slider" id="vnSize" aria-label="对白字号" min="18" max="38" value="26"><output class="vol-num" id="vnSizeTxt">26</output></div>
+        <div class="vol-group"><span class="vol-label">面板高度</span>
+          <input type="range" class="vol-slider" id="vnHeight" aria-label="面板高度" min="22" max="40" value="25"><output class="vol-num" id="vnHeightTxt">25%</output></div>
+        </div>
+        <button data-settings>主角名与偏好</button><section hidden>
+          <div class="settings-section-title">Script Flow</div>
+          <div id="commandList" class="command-list"></div>
+        </section>
+      </div>
+
+      <div id="stage" class="stage">
+        <div id="bgLayer"></div>
+        <canvas id="live2dCanvas"></canvas>
+        <canvas id="mosaicLayer"></canvas>
+        <img id="fallbackTexture" alt="">
+        <div id="sceneLayer"></div>
+        <div id="screenEffectLayer"></div>
+        <div id="transitionLayer"></div>
+        <div id="fadeLayer"></div>
+        <div id="motionBadge"></div>
+        <div id="statusLine"></div>
+      </div>
+
+      <div id="messageBox" class="message-box">
+        <div class="vn-text"><div id="speaker" class="speaker"></div>
+        <div id="message" class="message"></div></div>
+      </div>
+
+      <div id="controls" class="controls">
+
+<button id="prevBtn">上一句</button><button id="nextBtn">下一句</button><button id="stepBtn" hidden></button>
+<input id="seek" aria-label="剧情进度" type="range" min="0" max="0" value="0"><div id="position"></div>
+<button id="autoBtn">自动</button><button id="skipBtn" title="按住快进 · Ctrl">快进</button><button id="history">回看</button><button id="hide">隐藏对白</button><button id="quietBtn" title="隐藏全部界面 · H">隐藏界面</button><button id="full">全屏</button>
+</div>
+</section>
+<dialog id="modal"><button id="close">关闭 ×</button><article></article></dialog>
+<div id="notice" role="status" hidden></div>
+    <aside class="inspect-pane" id="inspectPane" hidden>
+      <header>
+        <button class="tab" data-tab="models">Models</button>
+        <button class="tab" data-tab="state">State</button>
+      </header>
+      <section id="modelsTab" class="tab-panel">
+        <pre id="modelInfo"></pre>
+      </section>
+      <section id="stateTab" class="tab-panel">
+        <pre id="stateInfo"></pre>
+      </section>
+    </aside>
+
+  </main>
+
+  <script src="vendor/live2dcubismcore.min.js"></script>
+  <script src="vendor/pixi.min.js"></script>
+  <script src="vendor/cubism4.min.js"></script>
+  <script type="module" src="src/app.js"></script>
+  <script>
+    if (location.hostname === '127.0.0.1') {
+      const keepLauncherAlive = () => fetch('/__launcher_ping', { cache: 'no-store' }).catch(() => {});
+      keepLauncherAlive();
+      setInterval(keepLauncherAlive, 2000);
+    }
+  </script>
+</body>
+</html>
+

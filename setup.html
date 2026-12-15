@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>深渊放映室 · 本地资源</title><link rel="icon" href="data:,">
+<style>
+*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:radial-gradient(ellipse at 26% 10%,#382b48,transparent 64%),#100e17;color:#f9f5ff;font:16px/1.7 "Microsoft YaHei",sans-serif}
+main{width:min(92%,680px);padding:clamp(24px,5vw,52px);background:#1c1925eb;border:1px solid #494055;border-radius:22px;box-shadow:0 24px 80px #0005}
+small{letter-spacing:.25em;color:#efcc8b}h1{margin:.4em 0;font-size:30px}p,footer{color:#bfb8cc;font-size:14px}label{display:block;margin-top:26px;font-size:14px}section{display:flex;gap:10px;margin:.5em 0}input,button,a{font:inherit;border:1px solid #544c65;color:inherit;border-radius:9px;padding:10px 16px;background:#312a40;text-decoration:none}
+input{flex:1;min-width:0;background:#100f17}button,a{cursor:pointer}button:hover,a:hover{filter:brightness(1.2)}button:disabled{cursor:wait;opacity:.6}#go{background:#f0cc8d;color:#241923;font-weight:bold;border:none;flex:1}
+output{display:block;overflow-wrap:anywhere;font-size:14px;margin:20px 0 10px;color:#eadcff}progress{width:100%;accent-color:#edc88a;height:7px}footer{margin-top:18px} [hidden]{display:none}
+</style>
+<main><small>◆　DOT ABYSS　/　深渊放映室</small><h1 id="title">准备本地资源</h1>
+<p>先在 PC 游戏内完成「一括ダウンロード」，再选择游戏安装目录。首次导入请预留至少 8 GiB，处理中请保持电脑运行。</p>
+<label for="game">游戏安装目录</label><section><input id="game" placeholder="选择 dotabyss_x_cl 文件夹" spellcheck="false"><button id="browse">浏览</button></section>
+<p id="info"></p><progress hidden></progress><output aria-live="polite"></output>
+<section><button id="go" disabled>开始导入</button><a href="/" hidden>进入播放器　›</a></section>
+<footer>仅从本机游戏缓存读取素材。更新时联网同步中文词库，断网时沿用已校验的译文，缺译处显示日文。</footer></main>
+<script>
+const $=s=>document.querySelector(s),go=$('#go'),game=$('#game'),browse=$('#browse'),msg=$('output');
+const api=async(path,data)=>{const r=await fetch('/api/'+path,data?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}:{});if(!r.ok)throw Error('本地服务连接失败');const v=await r.json();if(v.error)throw Error(v.error);return v};
+function busy(value){go.disabled=game.disabled=browse.disabled=value;$('progress').hidden=!value;$('a').hidden=value||!installed}
+let installed=false,first=true;
+function fail(e){busy(false);msg.textContent=e.message}
+async function poll(){
+ try{
+ const v=await api('import');installed=v.installed;
+ if(first){game.value=v.game;first=false}
+ $('#title').textContent=installed?'更新本地资源':'首次导入';
+ $('#info').textContent=(v.catalog?'已检测到游戏资源目录':'未检测到资源目录，请先启动游戏')+'　·　可用空间 '+v.free+' GiB';
+ const running=v.phase==='running';busy(running);
+ msg.textContent=v.message||'选择目录后即可开始。';
+ go.textContent=running?'处理中…':installed?'检查更新':'开始导入';
+ if(running)setTimeout(poll,1200)
+ }catch(e){fail(e)}
+}
+browse.onclick=async()=>{browse.disabled=true;try{const v=await api('browse',{});if(v.game)game.value=v.game}catch(e){fail(e)}finally{browse.disabled=false}};
+go.onclick=async()=>{busy(true);try{await api('import',{game:game.value});poll()}catch(e){fail(e)}};
+setInterval(()=>fetch('/__launcher_ping').catch(()=>{}),30000);poll();
+</script></html>
