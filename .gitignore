@@ -20,3 +20,12 @@
 !/tests/
 !/tests/*.cjs
 !/tests/*.py
+!/android/
+!/android/AndroidManifest.xml
+!/android/build.ps1
+!/android/src/
+!/android/src/*.java
+!/android/tests/
+!/android/tests/*.java
+!/android/*.md
+/android/out/
