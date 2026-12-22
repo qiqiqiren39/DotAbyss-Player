@@ -21,6 +21,12 @@ final class Media {
     private final String bank;
     private volatile int generation;
     private AudioTrack track;
+    private boolean decoding;
+    private long voiceEnd;
+
+    long remainingVoiceMs(){
+        return decoding ? -1 : Math.max(0,voiceEnd-android.os.SystemClock.uptimeMillis());
+    }
     private boolean indexed;
     private String cachedCue;
     private byte[] cachedData;
@@ -29,6 +35,8 @@ final class Media {
 
     void stop(){
         generation++;
+        decoding=false;
+        voiceEnd=0;
         if(track!=null){
             track.release();
             track=null;
@@ -62,12 +70,16 @@ final class Media {
     void play(String cue, android.app.Activity activity, Runnable failed){
         stop();
         if(cue.isEmpty())return;
+        decoding=true;
         int token=generation;
         worker.execute(()->{
             if(token!=generation)return;
-            byte[] data=decode(cue);
+            byte[] decoded;
+            try{decoded=decode(cue);}catch(RuntimeException e){decoded=null;}
+            byte[] data=decoded;
             activity.runOnUiThread(()->{
                 if(token!=generation)return;
+                decoding=false;
                 if(data==null){failed.run();return;}
                 try {
                     ByteBuffer header=ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN);
@@ -80,7 +92,10 @@ final class Media {
                             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()).build();
                     if(track.write(data,8,data.length-8)!=data.length-8)throw new IllegalStateException();
                     track.play();
-                    Log.i("AbyssPlayer","Voice playing: "+(data.length-8)+" bytes");
+                    long frames=(data.length-8)/(2L*format.getChannelCount());
+                    long duration=frames*1000L/format.getSampleRate();
+                    voiceEnd=android.os.SystemClock.uptimeMillis()+duration+350;
+                    Log.i("AbyssPlayer","Voice playing: "+duration+" ms");
                 } catch(RuntimeException e){stop();failed.run();}
             });
         });

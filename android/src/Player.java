@@ -23,6 +23,7 @@ public final class Player extends Activity {
     private TextView speaker,text,notice;
     private Button prev,next,auto,sound;
     private SeekBar progress;
+    private LinearLayout panel;
     private boolean running,audible,resumed,ready,failed;
     private int dp(int n){return Math.round(getResources().getDisplayMetrics().density*n);}
 
@@ -54,9 +55,17 @@ public final class Player extends Activity {
         frame.addView(web);
         View advance=new View(this);
         advance.setContentDescription("继续阅读");
-        advance.setOnClickListener(v->move(1));
+        advance.setOnClickListener(v->{
+            if(panel.getVisibility()==View.VISIBLE)move(1);
+            else panel.setVisibility(View.VISIBLE);
+        });
+        advance.setOnLongClickListener(v->{
+            if(lines==null||!ready||failed||!web.isShown())return false;
+            panel.setVisibility(panel.getVisibility()==View.VISIBLE?View.GONE:View.VISIBLE);
+            return true;
+        });
         frame.addView(advance);
-        LinearLayout panel=new LinearLayout(this);
+        panel=new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
         panel.setPadding(dp(16),dp(8),dp(16),dp(6));
         panel.setBackgroundColor(0xd9111621);
@@ -94,6 +103,7 @@ public final class Player extends Activity {
         next=button(bar,"下句",()->move(1));
         setContentView(frame);
         stage=new Stage(web,home,()->{
+            panel.setVisibility(View.VISIBLE);
             failed=true;web.setVisibility(View.INVISIBLE);
             notice.setText("模型暂不可用 · 文字模式");
         });
@@ -142,7 +152,8 @@ public final class Player extends Activity {
         speaker.setText(line.speaker);
         text.setText(line.text);
         String count=(i+1)+" / "+lines.size();
-        notice.setText(count+(!ready || failed?"   ·   文字模式":""));
+        notice.setText(count+(!ready || failed?"   ·   文字模式":line.visible?"   ·   长按画面隐藏对白，轻点恢复":""));
+        if(!ready||failed||!line.visible||i+1==lines.size())panel.setVisibility(View.VISIBLE);
         progress.setProgress(i);
         prev.setEnabled(i>0);
         next.setText(i+1==lines.size()?"重读":"下句");
@@ -158,7 +169,14 @@ public final class Player extends Activity {
         timer.removeCallbacksAndMessages(null);
         if(!running)return;
         if(position+1==lines.size()){pause();return;}
-        timer.postDelayed(()->move(1),Math.max(3000,lines.get(position).text.length()*180L));
+        timer.postDelayed(this::advanceWhenReady,Math.max(3000,lines.get(position).text.length()*180L));
+    }
+
+    private void advanceWhenReady(){
+        if(!running||!resumed)return;
+        long wait=media.remainingVoiceMs();
+        if(wait==0)move(1);
+        else timer.postDelayed(this::advanceWhenReady,wait<0?150:wait);
     }
 
     private void pause(){
