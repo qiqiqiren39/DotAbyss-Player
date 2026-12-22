@@ -29,7 +29,10 @@ public final class Main extends Activity {
         if (state == null) return;
         prefs.edit().remove(PairService.STATE).apply();
         message(state);
-        if (prefs.getBoolean(PairService.READY, false)) begin(SCAN);
+        if (prefs.getBoolean(PairService.READY, false)) {
+            pair.setText("重新配对");
+            begin(SCAN);
+        }
     }
 
     @Override protected void onStart() {
@@ -130,7 +133,10 @@ public final class Main extends Activity {
             catch(Exception|LinkageError e){error("无法初始化无线配对",e);}
         });
         scan.setOnClickListener(v->begin(SCAN));
-        if(prefs.getBoolean(PairService.READY,false))pair.setText("重新配对");
+        if(prefs.getBoolean(PairService.READY,false)){
+            pair.setText("重新配对");
+            status.setText("已配对。开启无线调试后，点连接即可扫描。");
+        }
         else status.setText("点首次配对 → 无线调试 → 使用配对码配对设备。下拉通知栏输入六位码即可。");
     }
     void load(int n){
@@ -141,8 +147,10 @@ public final class Main extends Activity {
                 if(adb.isConnected())adb.disconnect();
                 if(!adb.connect("127.0.0.1",n))throw new java.io.IOException();
                 prefs.edit().putBoolean(PairService.READY,true).apply();
+                long started=SystemClock.elapsedRealtime();
                 Importer importer=new Importer(adb);
                 List<Importer.Scene> list=importer.scan();
+                android.util.Log.i("AbyssImport","Scan ms: "+(SystemClock.elapsedRealtime()-started));
                 runOnUiThread(()->{
                     int live=0;
                     for(Importer.Scene s:list){

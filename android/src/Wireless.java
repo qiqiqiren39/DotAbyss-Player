@@ -9,10 +9,13 @@ import java.security.*;
 import java.security.cert.Certificate;
 import java.util.*;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Pattern;
 
 /** Only loopback connections. No caller-supplied paths or commands. */
 final class Wireless extends AbsAdbConnectionManager implements CacheAccess {
     private static final String ALIAS="dotabyss.wireless.tls";
+    private static final Pattern DIRECTORY=Pattern.compile("[a-zA-Z0-9_-]+");
+    private static final Pattern HASH=Pattern.compile("[a-f0-9]{32}");
     private final Certificate cert;
     private final PrivateKey key;
     private final Map<Integer,Map<String,String>> files=new HashMap<>();
@@ -84,8 +87,8 @@ final class Wireless extends AbsAdbConnectionManager implements CacheAccess {
         for(String path:lines("find "+base+" -type f -name __data 2>/dev/null").split("\n")){
             if(!path.startsWith(base))continue;
             String[] parts=path.substring(base.length()).split("/");
-            if(parts.length==3 && parts[0].matches("[a-zA-Z0-9_-]+") &&
-                parts[1].matches("[a-f0-9]{32}") && parts[2].equals("__data"))all.put(parts[1],path);
+            if(parts.length==3 && DIRECTORY.matcher(parts[0]).matches() &&
+                HASH.matcher(parts[1]).matches() && parts[2].equals("__data"))all.put(parts[1],path);
         }
         files.put(i,all);
         return all.keySet();

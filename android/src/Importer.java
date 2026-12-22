@@ -9,7 +9,7 @@ import java.util.*;
 import java.util.regex.*;
 
 final class Importer {
-    static final Pattern NAME=Pattern.compile("(?<![\\w.-])[\\w.-]*?hmr_(\\d{10,11})(?!\\d)[\\w.-]*?_([a-f0-9]{32})\\.bundle");
+    static final Pattern NAME=Pattern.compile("hmr_(\\d{10,11})(?!\\d)[\\w.-]*?_([a-f0-9]{32})\\.bundle");
     private final CacheAccess source;
     Importer(CacheAccess source){this.source=source;}
     static class Scene {
@@ -19,6 +19,10 @@ final class Importer {
         Scene(String id,int source){this.id=id;this.source=source;}
         boolean live(){return parts.containsKey("prefab") && parts.containsKey("model");}
     }
+    private static boolean filenameChar(char c) {
+        return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' ||
+            c >= '0' && c <= '9' || c == '_' || c == '.' || c == '-';
+    }
     List<Scene> scan() throws IOException {
         Map<String,Scene> found=new TreeMap<>();
         for(int i=0;i<2;i++) {
@@ -27,10 +31,17 @@ final class Importer {
             String catalog=new String(bytes,StandardCharsets.ISO_8859_1);
             Set<String> hashes=source.hashes(i);
             Map<String,Scene> scenes=new TreeMap<>();
-            Matcher m=NAME.matcher(catalog);
-            while(m.find()){
-                String hash=m.group(2),id=m.group(1),name=m.group();
+            Matcher m=NAME.matcher("");
+            // Avoid running a regex over every byte of the binary catalog.
+            for(int at=catalog.indexOf("hmr_");at>=0;at=catalog.indexOf("hmr_",at+4)){
+                int end=at+4;
+                while(end<catalog.length() && filenameChar(catalog.charAt(end)))end++;
+                if(!m.reset(catalog.substring(at,end)).lookingAt())continue;
+                String hash=m.group(2),id=m.group(1);
                 if(!hashes.contains(hash))continue;
+                int start=at;
+                while(start>0 && filenameChar(catalog.charAt(start-1)))start--;
+                String name=catalog.substring(start,at+m.end());
                 if(id.length()==10)id+="2";
                 String key=null;
                 if(name.contains(".txt_"))key="script";
