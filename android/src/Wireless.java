@@ -12,7 +12,7 @@ import java.util.concurrent.TimeUnit;
 
 /** Only loopback connections. No caller-supplied paths or commands. */
 final class Wireless extends AbsAdbConnectionManager implements CacheAccess {
-    private static final String ALIAS="dotabyss.wireless";
+    private static final String ALIAS="dotabyss.wireless.tls";
     private final Certificate cert;
     private final PrivateKey key;
     private final Map<Integer,Map<String,String>> files=new HashMap<>();
@@ -26,6 +26,8 @@ final class Wireless extends AbsAdbConnectionManager implements CacheAccess {
             KeyPairGenerator gen=KeyPairGenerator.getInstance("RSA","AndroidKeyStore");
             gen.initialize(new KeyGenParameterSpec.Builder(ALIAS,KeyProperties.PURPOSE_SIGN|KeyProperties.PURPOSE_VERIFY)
                 .setKeySize(2048).setDigests("SHA-256","SHA-384","SHA-512","NONE")
+                // Conscrypt encodes TLS 1.3 RSA-PSS before invoking the Keystore signing primitive.
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
                 .setSignaturePaddings("PKCS1","PSS").build());
             gen.generateKeyPair();
         }

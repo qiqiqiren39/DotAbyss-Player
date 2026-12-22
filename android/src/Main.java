@@ -9,7 +9,7 @@ import android.widget.*;
 import java.io.*;
 import java.util.*;
 import java.util.concurrent.*;
-import android.text.InputType;
+
 
 public final class Main extends Activity {
     final ExecutorService worker=Executors.newSingleThreadExecutor();
@@ -18,42 +18,78 @@ public final class Main extends Activity {
     Button scan;
     Wireless adb;
     Button pair;
-    EditText port;
-    String hint="无线调试首页的连接端口";
-    EditText number(String title,boolean secret){
-        EditText field=new EditText(this);
-        field.setHint(title);
-        field.setInputType(InputType.TYPE_CLASS_NUMBER|(secret?InputType.TYPE_NUMBER_VARIATION_PASSWORD:0));
-        field.setSaveEnabled(false);
-        field.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
-        return field;
+    private LocalDiscovery discovery;
+    private SharedPreferences prefs;
+    private static final int PAIR = 1, SCAN = 2;
+    private final SharedPreferences.OnSharedPreferenceChangeListener listener =
+        (store, key) -> { if (PairService.STATE.equals(key)) consumeResult(); };
+
+    private void consumeResult() {
+        String state = prefs.getString(PairService.STATE, null);
+        if (state == null) return;
+        prefs.edit().remove(PairService.STATE).apply();
+        message(state);
+        if (prefs.getBoolean(PairService.READY, false)) begin(SCAN);
     }
-    int parse(String text){
-        if(!text.matches("[0-9]{4,5}"))return 0;
-        int n=Integer.parseInt(text);
-        return n>1023 && n<65536?n:0;
+
+    @Override protected void onStart() {
+        super.onStart();
+        prefs.registerOnSharedPreferenceChangeListener(listener);
+        consumeResult();
     }
-    void pairing(){
-        LinearLayout form=new LinearLayout(this);form.setOrientation(LinearLayout.VERTICAL);
-        form.setPadding(dp(20),0,dp(20),0);
-        EditText pairingPort=number("配对弹窗内的端口",false),code=number("六位配对码",true);
-        form.addView(pairingPort);form.addView(code);
-        new AlertDialog.Builder(this).setTitle("配对此手机")
-            .setMessage("与系统设置分屏，打开无线调试 → 使用配对码配对设备，保持弹窗开启。")
-            .setView(form).setNegativeButton("取消",null).setPositiveButton("配对",(dialog,which)->{
-                int n=parse(pairingPort.getText().toString());
-                String pin=code.getText().toString();code.setText("");
-                if(n==0 || !pin.matches("[0-9]{6}")){message("请输入配对端口和六位数字");return;}
-                busy("正在与本机配对…");
-                worker.execute(()->{
-                    try{
-                        if(adb==null)adb=new Wireless();
-                        if(adb.isConnected())adb.disconnect();
-                        if(!adb.pair("127.0.0.1",n,pin))throw new java.io.IOException();
-                        message("配对成功，请输入无线调试首页的连接端口");
-                    }catch(Exception|LinkageError e){error("配对失败，请重新打开系统配对弹窗",e);}
-                });
-            }).show();
+
+    @Override protected void onStop() {
+        prefs.unregisterOnSharedPreferenceChangeListener(listener);
+        super.onStop();
+    }
+
+    private void begin(int action) {
+        List<String> permissions = new ArrayList<>();
+        if (Build.VERSION.SDK_INT >= 37) permissions.add("android.permission.ACCESS_LOCAL_NETWORK");
+        if (action == PAIR && Build.VERSION.SDK_INT >= 33)
+            permissions.add("android.permission.POST_NOTIFICATIONS");
+        permissions.removeIf(name -> checkSelfPermission(name) == 0);
+        if (!permissions.isEmpty()) {
+            requestPermissions(permissions.toArray(new String[0]), action);
+            return;
+        }
+        if (action == SCAN) {
+            busy("正在查找本机无线调试…");
+            discovery = new LocalDiscovery(this, LocalDiscovery.CONNECT, 12, port -> {
+                if (port == 0) message("未发现本机。请连接 Wi-Fi 并开启无线调试，再点扫描。");
+                else load(port);
+            });
+            return;
+        }
+        PairService.channel(this);
+        NotificationManager nm = getSystemService(NotificationManager.class);
+        if (!nm.areNotificationsEnabled() ||
+            nm.getNotificationChannel(PairService.CHANNEL).getImportance() == 0) {
+            message("请允许配对通知，再点首次配对。");
+            startActivity(new Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, getPackageName()));
+            return;
+        }
+        message("打开无线调试 → 使用配对码配对设备，在通知栏输入六位码。");
+        startForegroundService(new Intent(this, PairService.class).setAction(PairService.START));
+        try {
+            startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)
+                .putExtra(":settings:fragment_args_key", "toggle_adb_wireless"));
+        } catch (ActivityNotFoundException | SecurityException e) {
+            startActivity(new Intent(android.provider.Settings.ACTION_SETTINGS));
+        }
+    }
+
+    @Override public void onRequestPermissionsResult(int action, String[] names, int[] results) {
+        super.onRequestPermissionsResult(action, names, results);
+        if (results.length == 0) return;
+        for (int result : results) {
+            if (result != 0) {
+                message("请在应用设置允许所请求的权限后重试。");
+                return;
+            }
+        }
+        begin(action);
     }
     void error(String msg,Throwable e){
         String reason=e.getClass().getSimpleName();
@@ -72,6 +108,7 @@ public final class Main extends Activity {
     }
     public void onCreate(Bundle b){
         super.onCreate(b);
+        prefs=getSharedPreferences(PairService.PREFS,0);
         LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(0xff111621);root.setPadding(dp(20),dp(24),dp(20),dp(12));
         root.setOnApplyWindowInsetsListener((v,w)->{
@@ -79,11 +116,8 @@ public final class Main extends Activity {
         });
         root.addView(label("深渊放映室",27));
         root.addView(label("本地资源  /  点击剧情解包，保留最近两次结果",14));
-        pair=new Button(this);pair.setText("首次配对");pair.setOnClickListener(v->pairing());
+        pair=new Button(this);pair.setText("首次配对");pair.setOnClickListener(v->begin(PAIR));
         root.addView(pair);
-        port=number(hint,false);
-        port.setText(getPreferences(0).getString("port",""));
-        root.addView(port);
         scan=new Button(this);scan.setText("连接本机并扫描游戏缓存");
         root.addView(scan);
         status=label("开启无线调试，首次使用请配对。只连接本机。",14);root.addView(status);
@@ -95,11 +129,9 @@ public final class Main extends Activity {
             try{adb=new Wireless();android.util.Log.i("AbyssImport","Local key ready");}
             catch(Exception|LinkageError e){error("无法初始化无线配对",e);}
         });
-        scan.setOnClickListener(v->{
-            int n=parse(port.getText().toString());
-            if(n==0){message("请输入无线调试首页的端口，而非配对端口");return;}
-            load(n);
-        });
+        scan.setOnClickListener(v->begin(SCAN));
+        if(prefs.getBoolean(PairService.READY,false))pair.setText("重新配对");
+        else status.setText("点首次配对 → 无线调试 → 使用配对码配对设备。下拉通知栏输入六位码即可。");
     }
     void load(int n){
         busy("正在连接本机并匹配剧情…");rows.removeAllViews();
@@ -108,7 +140,7 @@ public final class Main extends Activity {
                 if(adb==null)adb=new Wireless();
                 if(adb.isConnected())adb.disconnect();
                 if(!adb.connect("127.0.0.1",n))throw new java.io.IOException();
-                getPreferences(0).edit().putString("port",String.valueOf(n)).apply();
+                prefs.edit().putBoolean(PairService.READY,true).apply();
                 Importer importer=new Importer(adb);
                 List<Importer.Scene> list=importer.scan();
                 runOnUiThread(()->{
@@ -129,10 +161,11 @@ public final class Main extends Activity {
                     }
                     message("已找到 "+list.size()+" 条脚本，含 "+live+" 组模型");
                 });
-            }catch(Exception|LinkageError e){error("连接或扫描失败，请核对端口和配对状态",e);}
+            }catch(Exception|LinkageError e){error("连接或扫描失败，请检查无线调试或重新配对",e);}
         });
     }
     public void onDestroy(){
+        if(discovery!=null)discovery.close();
         worker.execute(()->{try{if(adb!=null)adb.close();}catch(Exception ignored){}});
         worker.shutdown();super.onDestroy();
     }
