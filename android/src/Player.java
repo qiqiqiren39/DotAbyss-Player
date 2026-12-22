@@ -1,6 +1,8 @@
 package org.dotabyss.player;
 
 import android.app.Activity;
+import android.graphics.drawable.GradientDrawable;
+import android.text.method.ScrollingMovementMethod;
 import android.os.*;
 import android.view.*;
 import android.widget.*;
@@ -35,8 +37,10 @@ public final class Player extends Activity {
     }
 
     private Button button(LinearLayout parent,String name,Runnable action){
-        Button b=new Button(this);
+        Button b=new Button(this,null,android.R.attr.borderlessButtonStyle);
         b.setText(name);b.setTextSize(14);b.setPadding(0,0,0,0);
+        b.setTextColor(0xffffe0a1);
+        b.setMinWidth(0);b.setMinimumWidth(0);
         b.setOnClickListener(v->action.run());
         parent.addView(b,new LinearLayout.LayoutParams(0,dp(48),1));
         return b;
@@ -47,10 +51,7 @@ public final class Player extends Activity {
         File home=new File(getFilesDir(),getIntent().getBooleanExtra("previous",false)?"previous":"current");
         FrameLayout frame=new FrameLayout(this);
         frame.setBackgroundColor(0xff111621);
-        frame.setOnApplyWindowInsetsListener((v,w)->{
-            v.setPadding(w.getSystemWindowInsetLeft(),w.getSystemWindowInsetTop(),
-                w.getSystemWindowInsetRight(),w.getSystemWindowInsetBottom());return w;
-        });
+        if(Build.VERSION.SDK_INT>=30)getWindow().setDecorFitsSystemWindows(false);
         web=new WebView(this);
         frame.addView(web);
         View advance=new View(this);
@@ -67,18 +68,53 @@ public final class Player extends Activity {
         frame.addView(advance);
         panel=new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setPadding(dp(16),dp(8),dp(16),dp(6));
-        panel.setBackgroundColor(0xd9111621);
+        panel.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+            new int[]{0x00150d25,0x99150d25,0xe6100b20,0xff080711}));
         panel.setOnClickListener(v->move(1));
         frame.addView(panel,new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM));
-        notice=label(panel,12,0xffa7becb);
-        notice.setText("正在读取剧情…");
-        speaker=label(panel,16,0xffedc68c);
-        text=label(panel,18,0xfff4efe7);
+        speaker=label(panel,15,0xffffe0a1);
+        speaker.setLetterSpacing(.08f);
+        speaker.setShadowLayer(dp(4),0,1,0xff090514);
+        text=label(panel,16,0xfffffaf3);
         text.setMinLines(2);
         text.setLineSpacing(dp(3),1);
+        text.setShadowLayer(dp(4),0,1,0xff090514);
+        text.setMovementMethod(ScrollingMovementMethod.getInstance());
+        text.setVerticalScrollBarEnabled(true);
+        text.setOnClickListener(v->move(1));
+        frame.setOnApplyWindowInsetsListener((v,w)->{
+            // Keep the canvas edge to edge; only controls avoid cutouts and gestures.
+            int side=dp(12),bottom=0;
+            if(w.getDisplayCutout()!=null){
+                DisplayCutout cut=w.getDisplayCutout();
+                side=Math.max(side,Math.max(cut.getSafeInsetLeft(),cut.getSafeInsetRight()));
+                bottom=cut.getSafeInsetBottom();
+            }
+            panel.setPadding(side,dp(24),side,Math.max(bottom,w.getMandatorySystemGestureInsets().bottom));
+            return w;
+        });
+        frame.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
+            if(r-l==or-ol&&b-t==ob-ot)return;
+            int gutter=Math.max(dp(8),(r-l)/10-panel.getPaddingLeft());
+            speaker.setPadding(gutter,0,gutter,0);
+            text.setPadding(gutter,0,gutter,0);
+            text.setMaxHeight(Math.max(2*text.getLineHeight(),(b-t)/3));
+        });
+        LinearLayout bar=new LinearLayout(this);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        panel.addView(bar);
+        button(bar,"返回",this::finish);
+        prev=button(bar,"上句",()->move(-1));
         progress=new SeekBar(this);
-        panel.addView(progress,new LinearLayout.LayoutParams(-1,dp(36)));
+        progress.setContentDescription("剧情进度");
+        android.content.res.ColorStateList gold=android.content.res.ColorStateList.valueOf(0xffefcc88);
+        progress.setProgressTintList(gold);
+        progress.setThumbTintList(gold);
+        bar.addView(progress,new LinearLayout.LayoutParams(0,dp(48),3));
+        notice=label(bar,12,0xffe3dce9);
+        notice.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1.7f));
+        notice.setGravity(Gravity.CENTER);
+        notice.setText("读取中…");
         progress.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
             public void onStartTrackingTouch(SeekBar b){pause();}
             public void onProgressChanged(SeekBar b,int p,boolean user){
@@ -86,9 +122,6 @@ public final class Player extends Activity {
             }
             public void onStopTrackingTouch(SeekBar b){if(lines!=null)show(b.getProgress());}
         });
-        LinearLayout bar=new LinearLayout(this);panel.addView(bar);
-        button(bar,"返回",this::finish);
-        prev=button(bar,"上句",()->move(-1));
         audible=getPreferences(0).getBoolean("voice",false);
         sound=button(bar,audible?"有声":"静音",()->{
             audible=!audible;
@@ -149,10 +182,12 @@ public final class Player extends Activity {
     private void show(int i){
         position=i;
         Dialogue line=lines.get(i);
-        speaker.setText(line.speaker);
+        speaker.setVisibility(line.speaker.isEmpty()?View.GONE:View.VISIBLE);
+        speaker.setText(line.speaker.isEmpty()?"":"✦  "+line.speaker);
         text.setText(line.text);
+        text.scrollTo(0,0);
         String count=(i+1)+" / "+lines.size();
-        notice.setText(count+(!ready || failed?"   ·   文字模式":line.visible?"   ·   长按画面隐藏对白，轻点恢复":""));
+        notice.setText(count+(!ready || failed?"   ·   文字模式":""));
         if(!ready||failed||!line.visible||i+1==lines.size())panel.setVisibility(View.VISIBLE);
         progress.setProgress(i);
         prev.setEnabled(i>0);
@@ -182,6 +217,23 @@ public final class Player extends Activity {
     private void pause(){
         running=false;auto.setText("自动");
         timer.removeCallbacksAndMessages(null);
+    }
+
+    @Override public void onWindowFocusChanged(boolean focused){
+        super.onWindowFocusChanged(focused);
+        if(!focused)return;
+        if(Build.VERSION.SDK_INT>=30){
+            WindowInsetsController bars=getWindow().getInsetsController();
+            if(bars!=null){
+                bars.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                bars.hide(WindowInsets.Type.systemBars());
+            }
+        }else{
+            getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                |View.SYSTEM_UI_FLAG_FULLSCREEN|View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                |View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN|View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                |View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
+        }
     }
 
     @Override public void onResume(){

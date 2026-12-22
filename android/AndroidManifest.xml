@@ -1,4 +1,4 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="org.dotabyss.player" android:versionCode="6" android:versionName="0.5.0">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="org.dotabyss.player" android:versionCode="7" android:versionName="0.6.0">
     <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="37" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
@@ -6,7 +6,7 @@
     <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
     <application android:label="深渊放映室" android:extractNativeLibs="true" android:allowBackup="false" android:theme="@android:style/Theme.Material.NoActionBar">
         <service android:name=".PairService" android:exported="false" android:foregroundServiceType="shortService" />
-        <activity android:name=".Player" android:exported="false" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <activity android:name=".Player" android:screenOrientation="sensorLandscape" android:exported="false" android:configChanges="orientation|screenSize|keyboardHidden" />
         <activity android:name=".Main" android:exported="true" android:configChanges="orientation|screenSize|keyboardHidden">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
