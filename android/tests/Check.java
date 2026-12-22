@@ -6,7 +6,7 @@ import java.util.List;
 public class Check {
     public static void main(String[] args) throws Exception {
         File home=new File(args[0]);
-        Importer importer=new Importer(null,home);
+        Importer importer=new Importer(new CacheAccess.Local(home));
         List<Importer.Scene> scenes=importer.scan();
         if(scenes.isEmpty())throw new AssertionError("No scripts");
         for(Importer.Scene s:scenes){

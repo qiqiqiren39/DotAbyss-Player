@@ -5,27 +5,32 @@ Push-Location $PSScriptRoot
 try {
     $bt="$Sdk\build-tools\36.0.0"
     $platform="$Sdk\platforms\android-37.0\android.jar"
-    $hashes=@{
-        aidl='33FE7191CDD69FCB66D649264F3B0C47ACB2F3D6343AFC05B98DBBFF6F221963'
-        api='4DEF9BDE498EF8626614C2FC5DB9AF4749C86F16F6C33E3F5658D35E70BAB59B'
-        provider='B0F18CD9812464EC171C53CAC93A819FE411718A3965C311F01EB4DE265381B3'
-        shared='4659642C9339BE0A26E9C65BB8648F7AD6D8F4A465F557993CCBC78802381635'
-    }
+    $deps=@(
+        @('adb.aar','E6FCB495A20A507CA4A125AFC9C554E838A84B3A15FBCC29F7DEAFD0F88BBB58','https://jitpack.io/com/github/MuntashirAkon/libadb-android/3.1.1/libadb-android-3.1.1.aar'),
+        @('spake.aar','8798FB6C04B5D53A6307ED9481E9AFE563227ABD4E8B9E917C8514FA850071BB','https://jitpack.io/com/github/MuntashirAkon/spake2-java/spake2-android/2.2.1/spake2-android-2.2.1.aar'),
+        @('tls.aar','551AE4E301C571760D1791E647DB6ED1DCB10D34DCAE7AA12B67F220F2CE98D1','https://repo.maven.apache.org/maven2/org/conscrypt/conscrypt-android/2.5.3/conscrypt-android-2.5.3.aar'),
+        @('bc.jar','0EF9C4D9536719AAA1C92A7C694D87981FA9D4D64DD9479CC322A08AEBBC651E','https://repo.maven.apache.org/maven2/org/bouncycastle/bcprov-jdk15to18/1.81/bcprov-jdk15to18-1.81.jar')
+    )
     New-Item -Force -ItemType Directory out/deps,out/tmp | Out-Null
-    $libs=foreach($part in $hashes.Keys){
-        $aar="out/deps/$part.aar"
-        if(!(Test-Path $aar)){curl.exe -fsSL "https://repo.maven.apache.org/maven2/dev/rikka/shizuku/$part/13.1.5/$part-13.1.5.aar" -o $aar}
-        if((Get-FileHash $aar).Hash -ne $hashes[$part]){throw "Bad dependency $part"}
-        tar -xf $aar -C out/deps classes.jar
-        Move-Item out/deps/classes.jar "out/deps/$part.jar" -Force
-        "out/deps/$part.jar"
+    $libs=foreach($dep in $deps){
+        $file="out/deps/"+$dep[0]
+        if(!(Test-Path $file)){curl.exe -fsSL $dep[2] -o $file}
+        if((Get-FileHash $file).Hash -ne $dep[1]){throw "Bad dependency $file"}
+        if($file.EndsWith('.jar')){$file;continue}
+        tar -xf $file -C out/tmp classes.jar
+        $jar=$file.Replace('.aar','.jar')
+        Move-Item out/tmp/classes.jar $jar -Force
+        if($dep[0] -ne 'adb.aar'){tar -xf $file -C out/tmp jni/arm64-v8a}
+        $jar
     }
+    Move-Item out/tmp/jni out/tmp/lib
     $src=(Get-ChildItem src/*.java).FullName
     javac -encoding UTF-8 --release 11 -classpath "$platform;$($libs -join ';')" -d out/tmp $src
     jar cf out/tmp/app.jar -C out/tmp org
     & "$bt\d8.bat" --lib $platform --min-api 29 --output out/tmp out/tmp/app.jar @libs
     & "$bt\aapt2.exe" link -I $platform --manifest AndroidManifest.xml -o out/tmp/base.apk
-    jar uf out/tmp/base.apk -C out/tmp classes.dex
+    jar uf out/tmp/base.apk -C out/tmp lib
+    foreach($dex in Get-ChildItem out/tmp/classes*.dex){jar uf out/tmp/base.apk -C out/tmp $dex.Name}
     & "$bt\zipalign.exe" -f 4 out/tmp/base.apk out/tmp/aligned.apk
     $key='out/local-test.jks'
     if(!(Test-Path $key)){

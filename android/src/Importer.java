@@ -1,6 +1,6 @@
 package org.dotabyss.player;
 
-import android.os.IBinder;
+
 import java.io.*;
 import java.nio.*;
 import java.nio.charset.StandardCharsets;
@@ -10,10 +10,8 @@ import java.util.regex.*;
 
 final class Importer {
     static final Pattern NAME=Pattern.compile("(?<![\\w.-])[\\w.-]*?hmr_(\\d{10,11})(?!\\d)[\\w.-]*?_([a-f0-9]{32})\\.bundle");
-    final IBinder service;
-    final File local;
-    final Map<Integer,Map<String,File>> sources=new HashMap<>();
-    Importer(IBinder service,File local){this.service=service;this.local=local;}
+    private final CacheAccess source;
+    Importer(CacheAccess source){this.source=source;}
     static class Scene {
         final String id;
         final int source;
@@ -21,32 +19,13 @@ final class Importer {
         Scene(String id,int source){this.id=id;this.source=source;}
         boolean live(){return parts.containsKey("prefab") && parts.containsKey("model");}
     }
-    static byte[] read(InputStream stream) throws IOException {
-        if(stream==null)throw new FileNotFoundException("未缓存");
-        try(InputStream in=stream){
-            int n=in.available();
-            UnityBundle.check(n>0 && n<=UnityBundle.LIMIT);
-            byte[] data=new byte[n];new DataInputStream(in).readFully(data);
-            return data;
-        }
-    }
     List<Scene> scan() throws IOException {
         Map<String,Scene> found=new TreeMap<>();
         for(int i=0;i<2;i++) {
-            File root=new File(local,CacheAccess.PACKAGES[i]);
-            InputStream stream;
-            if(service!=null)stream=CacheAccess.open(service,i,null);
-            else {
-                File cat=CacheAccess.catalog(root);
-                if(cat==null)continue;
-                stream=new FileInputStream(cat);
-            }
-            if(stream==null)continue;
-            String catalog=new String(read(stream),StandardCharsets.ISO_8859_1);
-            Map<String,File> files=new HashMap<>();
-            sources.put(i,files);
-            if(service==null)CacheAccess.list(root,files);
-            Set<String> hashes=service==null?files.keySet():CacheAccess.hashes(service,i);
+            byte[] bytes=source.catalog(i);
+            if(bytes==null)continue;
+            String catalog=new String(bytes,StandardCharsets.ISO_8859_1);
+            Set<String> hashes=source.hashes(i);
             Map<String,Scene> scenes=new TreeMap<>();
             Matcher m=NAME.matcher(catalog);
             while(m.find()){
@@ -99,7 +78,7 @@ final class Importer {
         try {
             for(Map.Entry<String,String> entry:s.parts.entrySet()){
                 String key=entry.getKey(),hash=entry.getValue();
-                byte[] bundle=read(service==null?new FileInputStream(sources.get(s.source).get(hash)):CacheAccess.open(service,s.source,hash));
+                byte[] bundle=source.bundle(s.source,hash);
                 UnityBundle.unpack(bundle,(type,b)->{
                     if(type==49 && key.equals("script")){
                         UnityBundle.field(b);UnityBundle.align(b,4);
