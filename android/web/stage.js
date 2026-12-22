@@ -123,6 +123,19 @@ function filterShaderMasks(internal){
   };
 }
 
+// Unity's UI canvas expands around 1920 x 1080. For the known Cubism
+// canvas, treat the surrounding art as overscan, not part of the safe frame.
+function stageScale(w,h,mw,mh,mode){
+  if(mode==='cover')return Math.max(w/mw,h/mh);
+  if(mw===2176&&mh===1696){
+    // Matched against the in-game CG on a 2712 x 1220 display.
+    // Keep the same horizontal framing; never expose empty vertical space.
+    if(mode==='native')return Math.max(w/1920,h/mh);
+    if(mode==='expand')return Math.min(w/1920,h/1080);
+  }
+  return Math.min(w/mw,h/mh);
+}
+
 async function start(){
   const app=new PIXI.Application({resizeTo:window,backgroundColor:0x111621,autoDensity:true,
       resolution:Math.min(devicePixelRatio,2)});
@@ -135,8 +148,13 @@ async function start(){
   model.anchor.set(.5,.5);
   const fit=()=>{
     model.position.set(innerWidth/2,innerHeight/2);
-    model.scale.set(Math.min(innerWidth/internal.width,innerHeight/internal.height));
+    const mode=window.frameMode||'native';
+    const scale=stageScale(innerWidth,innerHeight,internal.width,internal.height,mode);
+    model.scale.set(scale);
+    console.log('Stage frame '+mode+' '+internal.width+'x'+internal.height+
+      ' viewport '+innerWidth+'x'+innerHeight+' scale '+scale.toFixed(4));
   };
+  window.fitStage=fit;
   fit();window.addEventListener('resize',fit);
   const bindings=new Map();
   core.parameters.ids.forEach((id,i)=>bindings.set(pathId('Parameters/'+id),x=>core.parameters.values[i]=x));

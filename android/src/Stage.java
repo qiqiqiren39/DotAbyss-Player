@@ -65,8 +65,15 @@ final class Stage extends WebViewClient {
     void start(){view.loadUrl(BASE+"stage.html");}
 
     private Dialogue current;
+    private String frameMode="native";
+
+    void setFrameMode(String mode){
+        frameMode=mode;
+        view.evaluateJavascript("window.frameMode="+JSONObject.quote(mode)+";window.fitStage?.()",null);
+    }
 
     @Override public void onPageFinished(WebView v,String url){
+        setFrameMode(frameMode);
         if(current!=null)show(current);
     }
 

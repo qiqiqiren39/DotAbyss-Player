@@ -23,7 +23,13 @@ public final class Player extends Activity {
     private WebView web;
     private Media media;
     private TextView speaker,text,notice;
-    private Button prev,next,auto,sound;
+    private Button prev,next,auto,sound,framing;
+    private enum Framing {
+        NATIVE("原生","native"), EXPAND("适配","expand"), COVER("铺满","cover"), FIT("完整","fit");
+        final String label,mode;
+        Framing(String label,String mode){this.label=label;this.mode=mode;}
+    }
+    private Framing framingMode=Framing.NATIVE;
     private SeekBar progress;
     private LinearLayout panel;
     private boolean running,audible,resumed,ready,failed;
@@ -95,7 +101,8 @@ public final class Player extends Activity {
         });
         frame.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
             if(r-l==or-ol&&b-t==ob-ot)return;
-            int gutter=Math.max(dp(8),(r-l)/10-panel.getPaddingLeft());
+            float unit=Math.min((r-l)/1920f,(b-t)/1080f);
+            int gutter=Math.max(dp(8),Math.round(((r-l)-1728*unit)/2)-panel.getPaddingLeft());
             speaker.setPadding(gutter,0,gutter,0);
             text.setPadding(gutter,0,gutter,0);
             text.setMaxHeight(Math.max(2*text.getLineHeight(),(b-t)/3));
@@ -122,6 +129,16 @@ public final class Player extends Activity {
             }
             public void onStopTrackingTouch(SeekBar b){if(lines!=null)show(b.getProgress());}
         });
+        String savedMode=getPreferences(0).getString("framing","native");
+        for(Framing value:Framing.values())if(value.mode.equals(savedMode))framingMode=value;
+        framing=button(bar,framingMode.label,()->{
+            Framing[] choices=Framing.values();
+            framingMode=choices[(framingMode.ordinal()+1)%choices.length];
+            framing.setText(framingMode.label);
+            stage.setFrameMode(framingMode.mode);
+            getPreferences(0).edit().putString("framing",framingMode.mode).apply();
+        });
+        framing.setVisibility(View.GONE);
         audible=getPreferences(0).getBoolean("voice",false);
         sound=button(bar,audible?"有声":"静音",()->{
             audible=!audible;
@@ -137,6 +154,7 @@ public final class Player extends Activity {
         setContentView(frame);
         stage=new Stage(web,home,()->{
             panel.setVisibility(View.VISIBLE);
+            framing.setVisibility(View.GONE);
             failed=true;web.setVisibility(View.INVISIBLE);
             notice.setText("模型暂不可用 · 文字模式");
         });
@@ -159,7 +177,11 @@ public final class Player extends Activity {
                 lines=script;key="line."+id;
                 progress.setMax(lines.size()-1);
                 ready=available;
-                if(ready)stage.start();
+                if(ready){
+                    framing.setVisibility(View.VISIBLE);
+                    stage.setFrameMode(framingMode.mode);
+                    stage.start();
+                }
                 Log.i("AbyssPlayer","Lines "+lines.size()+" model "+ready);
                 int start=Math.min(lines.size()-1,getPreferences(0).getInt(key,0));
                 if(new File(home,"voice.acb").isFile()){
