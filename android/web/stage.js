@@ -126,12 +126,11 @@ function filterShaderMasks(internal){
 // Unity's UI canvas expands around 1920 x 1080. For the known Cubism
 // canvas, treat the surrounding art as overscan, not part of the safe frame.
 function stageScale(w,h,mw,mh,mode){
-  if(mode==='cover')return Math.max(w/mw,h/mh);
-  if(mw===2176&&mh===1696){
-    // Matched against the in-game CG on a 2712 x 1220 display.
-    // Keep the same horizontal framing; never expose empty vertical space.
-    if(mode==='native')return Math.max(w/1920,h/mh);
-    if(mode==='expand')return Math.min(w/1920,h/1080);
+  if(mode==='native'&&mw===2176&&mh===1696){
+    // Center 1920 units as measured in-game. Beyond 20:9 reveal more
+    // of the sides instead of cropping further into the top and bottom.
+    const minHeight=1920*9/20;
+    return Math.min(w/1920,h/minHeight);
   }
   return Math.min(w/mw,h/mh);
 }

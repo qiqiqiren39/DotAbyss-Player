@@ -25,7 +25,7 @@ public final class Player extends Activity {
     private TextView speaker,text,notice;
     private Button prev,next,auto,sound,framing;
     private enum Framing {
-        NATIVE("原生","native"), EXPAND("适配","expand"), COVER("铺满","cover"), FIT("完整","fit");
+        NATIVE("原生","native"), FIT("完整","fit");
         final String label,mode;
         Framing(String label,String mode){this.label=label;this.mode=mode;}
     }
@@ -102,7 +102,7 @@ public final class Player extends Activity {
         frame.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
             if(r-l==or-ol&&b-t==ob-ot)return;
             float unit=Math.min((r-l)/1920f,(b-t)/1080f);
-            int gutter=Math.max(dp(8),Math.round(((r-l)-1728*unit)/2)-panel.getPaddingLeft());
+            int gutter=Math.max(dp(8),Math.round(((r-l)-Math.min(dp(840),1728*unit))/2)-panel.getPaddingLeft());
             speaker.setPadding(gutter,0,gutter,0);
             text.setPadding(gutter,0,gutter,0);
             text.setMaxHeight(Math.max(2*text.getLineHeight(),(b-t)/3));
