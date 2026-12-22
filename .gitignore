@@ -29,3 +29,11 @@
 !/android/tests/*.java
 !/android/*.md
 /android/out/
+!/android/native.ps1
+!/android/native/
+!/android/native/*.cpp
+!/android/native/*.c
+!/android/native/CMakeLists.txt
+!/android/web/
+!/android/web/*.js
+!/android/web/*.html

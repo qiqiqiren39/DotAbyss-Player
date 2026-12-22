@@ -1,0 +1,119 @@
+package org.dotabyss.player;
+
+import android.graphics.Bitmap;
+import android.media.*;
+import android.util.Log;
+import java.io.*;
+import java.nio.*;
+import java.nio.file.Files;
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.regex.*;
+
+final class Media {
+    static { System.loadLibrary("abyss"); }
+    private static native int[] astc(byte[] data, int w, int h, int block);
+    private static native String[] names(String path);
+    private static native byte[] pcm(String path, int index);
+    private static final Pattern CUE=Pattern.compile("(?:vc|bgv)_\\d+_\\d+_\\d+(?:_[a-zA-Z0-9]+)*");
+    private final ExecutorService worker=Executors.newSingleThreadExecutor();
+    private final Map<String,Integer> index=new HashMap<>();
+    private final String bank;
+    private volatile int generation;
+    private AudioTrack track;
+    private boolean indexed;
+    private String cachedCue;
+    private byte[] cachedData;
+
+    Media(File folder) { bank=new File(folder,"voice.acb").getPath(); }
+
+    void stop(){
+        generation++;
+        if(track!=null){
+            track.release();
+            track=null;
+        }
+    }
+
+    void close(){stop();worker.shutdownNow();}
+
+    private byte[] decode(String cue){
+            if(cue.equals(cachedCue))return cachedData;
+            if(!indexed){
+                String[] ids=names(bank);
+                if(ids!=null)for(int i=0;i<ids.length;i++){
+                    Matcher m=CUE.matcher(ids[i]);
+                    while(m.find())index.put(m.group(),i+1);
+                }
+                indexed=true;
+                Log.i("AbyssPlayer","Voice cues: "+index.size());
+            }
+            Integer id=index.get(cue);
+            cachedCue=cue;
+            cachedData=id==null?null:pcm(bank,id);
+            Log.i("AbyssPlayer","Decoded bytes: "+(cachedData==null?0:cachedData.length-8));
+            return cachedData;
+    }
+
+    void prepare(String cue){
+        worker.execute(()->decode(cue));
+    }
+
+    void play(String cue, android.app.Activity activity, Runnable failed){
+        stop();
+        if(cue.isEmpty())return;
+        int token=generation;
+        worker.execute(()->{
+            if(token!=generation)return;
+            byte[] data=decode(cue);
+            activity.runOnUiThread(()->{
+                if(token!=generation)return;
+                if(data==null){failed.run();return;}
+                try {
+                    ByteBuffer header=ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN);
+                    AudioFormat format=new AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                        .setSampleRate(header.getInt()).setChannelMask(header.getInt()==1?
+                            AudioFormat.CHANNEL_OUT_MONO:AudioFormat.CHANNEL_OUT_STEREO).build();
+                    track=new AudioTrack.Builder().setAudioFormat(format)
+                        .setTransferMode(AudioTrack.MODE_STATIC).setBufferSizeInBytes(data.length-8)
+                        .setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()).build();
+                    if(track.write(data,8,data.length-8)!=data.length-8)throw new IllegalStateException();
+                    track.play();
+                    Log.i("AbyssPlayer","Voice playing: "+(data.length-8)+" bytes");
+                } catch(RuntimeException e){stop();failed.run();}
+            });
+        });
+    }
+
+    static final class Texture {
+        final int width,height,block,offset;
+        final String name;
+        Texture(File file)throws IOException{
+            ByteBuffer b=ByteBuffer.wrap(Files.readAllBytes(file.toPath())).order(ByteOrder.LITTLE_ENDIAN);
+            name=new String(UnityBundle.field(b),java.nio.charset.StandardCharsets.UTF_8);
+            UnityBundle.align(b,4);
+            int p=b.position();
+            width=b.getInt(p+4);height=b.getInt(p+8);
+            int fmt=b.getInt(p+20);
+            UnityBundle.check(fmt>=48 && fmt<=53 && width>0 && height>0 && width<=4096 && height<=4096);
+            block=new int[]{4,5,6,8,10,12}[fmt-48];
+            offset=Math.toIntExact(b.getLong(p+92));
+        }
+        synchronized byte[] png(File home)throws IOException{
+            int size=((width+block-1)/block)*((height+block-1)/block)*16;
+            byte[] raw=new byte[size];
+            try(RandomAccessFile f=new RandomAccessFile(new File(home,"prefab.resS"),"r")){
+                f.seek(offset);f.readFully(raw);
+            }
+            int[] pixels=astc(raw,width,height,block);
+            UnityBundle.check(pixels!=null);
+            Bitmap bitmap=Bitmap.createBitmap(pixels,(height-1)*width,-width,width,height,Bitmap.Config.ARGB_8888);
+            try{
+                ByteArrayOutputStream out=new ByteArrayOutputStream();
+                UnityBundle.check(bitmap.compress(Bitmap.CompressFormat.PNG,100,out));
+                return out.toByteArray();
+            }finally{bitmap.recycle();}
+        }
+    }
+}

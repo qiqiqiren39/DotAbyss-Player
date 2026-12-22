@@ -18,6 +18,23 @@ public final class Main extends Activity {
     Button scan;
     Wireless adb;
     Button pair;
+    private final Button[] recent=new Button[2];
+
+    private void play(boolean previous){
+        startActivity(new Intent(this,Player.class).putExtra("previous",previous));
+    }
+    private void refreshRecent(){
+        for(int i=0;i<recent.length;i++){
+            File info=new File(getFilesDir(),(i==0?"current":"previous")+"/info.txt");
+            recent[i].setVisibility(View.GONE);
+            if(!info.isFile())continue;
+            try(BufferedReader reader=new BufferedReader(new FileReader(info))){
+                String id=reader.readLine().split(" ")[0];
+                recent[i].setText((i==0?"继续播放   ":"上次剧情   ")+id);
+                recent[i].setVisibility(View.VISIBLE);
+            }catch(IOException ignored){}
+        }
+    }
     private LocalDiscovery discovery;
     private SharedPreferences prefs;
     private static final int PAIR = 1, SCAN = 2;
@@ -118,7 +135,14 @@ public final class Main extends Activity {
             v.setPadding(dp(20),dp(16)+w.getSystemWindowInsetTop(),dp(20),dp(8)+w.getSystemWindowInsetBottom());return w;
         });
         root.addView(label("深渊放映室",27));
-        root.addView(label("本地资源  /  点击剧情解包，保留最近两次结果",14));
+        root.addView(label("本地资源  /  点剧情即可导入播放，离线保留最近两条",14));
+        for(int i=0;i<recent.length;i++){
+            boolean previous=i==1;
+            recent[i]=new Button(this);
+            recent[i].setOnClickListener(v->{if(scan.isEnabled())play(previous);});
+            root.addView(recent[i]);
+        }
+        refreshRecent();
         pair=new Button(this);pair.setText("首次配对");pair.setOnClickListener(v->begin(PAIR));
         root.addView(pair);
         scan=new Button(this);scan.setText("连接本机并扫描游戏缓存");
@@ -161,7 +185,15 @@ public final class Main extends Activity {
                             if(!scan.isEnabled())return;
                             busy("正在解包 "+s.id);
                             worker.execute(()->{
-                                try{message("解包完成  "+importer.extract(s,getFilesDir()));}
+                                try{
+                                    String summary=importer.extract(s,getFilesDir());
+                                    runOnUiThread(()->{
+                                        if(isDestroyed()||isFinishing())return;
+                                        refreshRecent();
+                                        message("已导入  "+summary);
+                                        if(hasWindowFocus())play(false);
+                                    });
+                                }
                                 catch(Exception e){error("解包失败，请重新扫描",e);}
                             });
                         });

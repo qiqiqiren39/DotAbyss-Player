@@ -1,4 +1,4 @@
-param([string]$Sdk='D:\agent\bin\localzh\android-sdk')
+param([string]$Sdk='D:\agent\bin\localzh\android-sdk', [string]$Vendor="$PSScriptRoot/../vendor")
 $ErrorActionPreference='Stop'
 $PSNativeCommandUseErrorActionPreference=$true
 Push-Location $PSScriptRoot
@@ -24,11 +24,17 @@ try {
         $jar
     }
     Move-Item out/tmp/jni out/tmp/lib
+    Copy-Item -Recurse web out/tmp/assets
+    foreach($js in 'pixi.min.js','live2dcubismcore.min.js','cubism4.min.js'){
+        Copy-Item "$Vendor/$js" out/tmp/assets/
+    }
+    Copy-Item ../THIRD_PARTY.md out/tmp/assets/
+    ./native.ps1 $Sdk
     $src=(Get-ChildItem src/*.java).FullName
     javac -encoding UTF-8 --release 11 -classpath "$platform;$($libs -join ';')" -d out/tmp $src
     jar cf out/tmp/app.jar -C out/tmp org
     & "$bt\d8.bat" --lib $platform --min-api 29 --output out/tmp out/tmp/app.jar @libs
-    & "$bt\aapt2.exe" link -I $platform --manifest AndroidManifest.xml -o out/tmp/base.apk
+    & "$bt\aapt2.exe" link -A out/tmp/assets -I $platform --manifest AndroidManifest.xml -o out/tmp/base.apk
     jar uf out/tmp/base.apk -C out/tmp lib
     foreach($dex in Get-ChildItem out/tmp/classes*.dex){jar uf out/tmp/base.apk -C out/tmp $dex.Name}
     & "$bt\zipalign.exe" -f 4 out/tmp/base.apk out/tmp/aligned.apk
