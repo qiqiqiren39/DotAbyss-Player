@@ -16,3 +16,7 @@
 /tools/check*.py
 /tools/smoke*.py
 /tools/audit*.py
+
+!/tests/
+!/tests/*.cjs
+!/tests/*.py

@@ -3,10 +3,13 @@ import os,subprocess,threading,shutil
 from catalog import D, CAT, CONFIG, locate, write, read, R
 guard=threading.Lock()
 status=dict(phase='idle',message='')
+def installed():
+ try:return read(D/'library.json').get('version')==2
+ except (OSError,ValueError,AttributeError):return False
 def info():
  cache=locate()
  with guard:
-  return dict(status,game=str(cache.parents[1]) if cache else '',catalog=any(CAT.glob('*.bin')),free=round(shutil.disk_usage(D).free/2**30,1),installed=(D/'library.json').exists())
+  return dict(status,game=str(cache.parents[1]) if cache else '',catalog=any(CAT.glob('*.bin')),free=round(shutil.disk_usage(D).free/2**30,1),installed=installed())
 def browse():
  code="""Add-Type -AssemblyName System.Windows.Forms
 $f=New-Object System.Windows.Forms.FolderBrowserDialog

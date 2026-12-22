@@ -1,7 +1,7 @@
 """Read embedded Unity animation curves when a fade list contains null refs."""
 import struct,zlib,math,re
 from collections import defaultdict
-from decode import objects,write
+from decode import objects
 
 def curves(clip):
  data=clip.m_MuscleClip.m_Clip.data
@@ -26,10 +26,11 @@ def curves(clip):
   points[i+stream.curveCount+dense.m_CurveCount][0.]=v
  return points
 
-def embedded(p,out):
+def embedded(p):
  items=list(objects(p))
  names={zlib.crc32((prefix+o.peek_name()).encode()):(kind,o.peek_name()) for o in items if o.type.name=='GameObject' for prefix,kind in [('Parameters/','Parameter'),('Parts/','PartOpacity')]}
  motions=[]
+ data={}
  for obj in items:
   if obj.type.name!='AnimationClip':continue
   a=obj.read()
@@ -52,6 +53,6 @@ def embedded(p,out):
   meta=dict(Duration=duration,Fps=a.m_SampleRate,Loop=loop,AreBeziersRestricted=True,CurveCount=len(rows),TotalSegmentCount=segments,TotalPointCount=segments+len(rows),UserDataCount=0,TotalUserDataSize=0)
   group='Scene' if name.lower().startswith('scene') else re.sub(r'\d+$','',name)
   path=f'motions/{name}.motion3.json'
-  write(out/path,dict(Version=3,Meta=meta,Curves=rows,UserData=[]))
+  data[path]=dict(Version=3,Meta=meta,Curves=rows,UserData=[])
   motions.append(dict(name=name,group=group,path=path,duration=duration,loop=loop,fadeInTime=.2,fadeOutTime=.2))
- return sorted(motions,key=lambda m:m['name'])
+ return sorted(motions,key=lambda m:m['name']),data

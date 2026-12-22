@@ -1,71 +1,100 @@
-from decode import *
-def convert(id,g):
- out=D/'staging'/id
- out.mkdir(parents=True,exist_ok=True)
- db=out/'parts.json'
- parts=read(db) if db.exists() else {}
- errors={}
+"""Publish immutable scene manifests. No decoded media except the thumbnail."""
+import hashlib,io,os,tempfile
+from decode import D,raw,moc,objects,script,fade,re,defaultdict,write,read
+from banks import tracks
+from clips import embedded
+
+STORE=D/'store'
+ASSETS=STORE/'assets'
+RECORDS=STORE/'records'
+
+def digest(p):
+ with p.open('rb') as f:return hashlib.file_digest(f,'sha256').hexdigest()
+
+def archive(p):
+ h=digest(p)
+ dst=ASSETS/(h+'.bundle')
+ if not dst.exists() or digest(dst)!=h:
+  with tempfile.NamedTemporaryFile(dir=ASSETS,delete=False) as f:
+   tmp=type(dst)(f.name)
+   with p.open('rb') as src:
+    import shutil
+    shutil.copyfileobj(src,f)
+  if digest(tmp)!=h:
+   tmp.unlink()
+   raise ValueError('缓存正在变化')
+  tmp.replace(dst)
+ return h
+
+def intact(record):
+ story=record['story']
+ live=story['live2d']
+ if not story['scripts'][0]['messages']:return False
+ required={c['path'] for c in story['audio']['cues'].values()}
+ if live.get('model3'):
+  refs=record['model']['FileReferences']
+  if not refs['Textures'] or not live['motions']:return False
+  required.update([refs['Moc'],*refs['Textures'],*(m['path'] for m in live['motions'])])
+ if not required.issubset(record['files']):return False
+ return all(re.fullmatch('[a-f0-9]{64}',h) and digest(ASSETS/(h+'.bundle'))==h
+            for h in {record['scriptBundle'],*(v[0] for v in record['files'].values())})
+
+def convert(i,g):
+ text=next(p for n,p in g.items() if '.txt_' in n)
+ s=script(next(t.read().m_Script for t in objects(text) if t.type.name=='TextAsset'),i)
+ if not s['messages']:raise ValueError('缺少对白')
+ live=any(f'l2d_{i}.prefab_' in n for n in g)
+ if (i.endswith('2') or any(c.get('model') for c in s['commands'])) and not live:
+  raise ValueError('缺少模型')
+ needed=set(s['audioIds'])|{c['cue'] for c in s['commands'] if c['command']=='bgvplay' and c.get('cue')}
+ files={};cues={};textures=[];motions=[];model=None;prefab=None;thumb=None
  for n,p in g.items():
-  if not p or n in parts:continue
-  try:
-   if '.fade.asset_' in n:
-    m,curve=fade(raw(p))
-    if not re.fullmatch(r'[\w. -]+',m['name']):raise ValueError('无效动作名')
-    write(out/m['path'],curve)
-    parts[n]=dict(motion=m)
-   elif f'l2d_{id}.asset_' in n:
-    path=f'moc/l2d_{id}.moc3'
-    model(p,out/path)
-    parts[n]=dict(moc=path)
-   elif f'l2d_{id}.prefab_' in n:
-    tex=textures(p,out)
-    if not any(t['name']=='texture_00' for t in tex):raise ValueError('no texture')
-    parts[n]=dict(textures=tex)
-   elif 'story_s_hmr_' in n:
-    x=next(t for t in objects(p) if t.type.name=='Texture2D')
-    x.read().image.save(out/'thumb.png')
-    parts[n]=dict(thumb='thumb.png')
-   elif '.acb_' in n:
-    parts[n]=dict(cues=audio(p,out))
-   elif '.txt_' in n:
-    text=next(t.read().m_Script for t in objects(p) if t.type.name=='TextAsset')
-    s=script(text,id)
-    (out/'textassets').mkdir(exist_ok=True)
-    (out/s['text']).write_text(text,encoding='utf8')
-    write(out/'script.json',s)
-    parts[n]=dict(script=True)
-   else:continue
-   write(db,parts)
-  except Exception as ex:errors[n]=repr(ex)
- active=[v for k,v in parts.items() if k in g]
- value=lambda k:next((v[k] for v in active if k in v),None)
- cues={key:c for part in active for key,c in part.get('cues',{}).items()}
- motions=sorted([v['motion'] for v in active if 'motion' in v],key=lambda m:m['name'])
- if not motions and value('moc'):
-  from clips import embedded
-  motions=embedded(next(p for n,p in g.items() if f'l2d_{id}.prefab_' in n),out)
- s=read(out/'script.json') if value('script') else {}
- needed=set(s.get('audioIds',[]))|{x['cue'] for x in s.get('commands',[]) if x['command']=='bgvplay' and x.get('cue')}
- missing=[n for n in g if n not in parts and any(x in n for x in ('.fade.asset_',f'l2d_{id}.prefab_',f'l2d_{id}.asset_','.acb_','.txt_'))]
- report=dict(id=id,errors=errors,missing=missing,cues=len(cues),missingCues=sorted(needed-set(cues)),messages=len(s.get('messages',[])),motions=len(motions),model=bool(value('moc')),textures=len(value('textures') or []))
- if not any('_l2d_' in n for n in g):
-  report['ready']=bool(not errors and not missing and not report['missingCues'] and report['messages'])
-  write(R/(id+'.json'),report)
-  if report['ready']:
-   live=dict(moc=None,textures=[],motions=[],animations=[],fadeMotions=[])
-   write(out/'story.json',dict(id=id,sourceId=id,scripts=[s],primaryScript=s['id'],live2d=live,audio=dict(cues=cues,errors=[])))
-  return report
- report['ready']=bool(not errors and not missing and not report['missingCues'] and report['messages'] and motions and value('textures') and value('moc') and s['audioIds'])
- write(R/(id+'.json'),report)
- if not report['ready']:return report
- groups=defaultdict(list)
- for m in motions:
-  group=groups[m['group']]
-  m['index']=len(group)
-  group.append(dict(File=m['path'],FadeInTime=m['fadeInTime'],FadeOutTime=m['fadeOutTime']))
- refs=dict(Moc=value('moc'),Textures=[x['path'] for x in value('textures') if x['name'].startswith('texture_')],Motions=groups)
- write(out/(id+'.model3.json'),dict(Version=3,FileReferences=refs,Groups=[],HitAreas=[]))
- live=dict(moc=value('moc'),textures=value('textures'),motions=motions,model3=id+'.model3.json',animations=[],fadeMotions=[],monobehaviour=[])
- write(out/'live2d.json',live)
- write(out/'story.json',dict(id=id,sourceId=id,root='data_r18_all/pc/'+id,scripts=[s],primaryScript=s['id'],live2d=live,audio=dict(cues=cues,errors=[],decoder='vgmstream')))
- return report
+  if '.acb_' in n:
+   if not any(x.startswith('bgv_')==('_bgv.acb_' in n) for x in needed):continue
+   h=archive(p)
+   for k,names in tracks(p):
+    path='audio/'+names[0]+'.wav'
+    files[path]=[h,'wav',k]
+    for name in names:cues[name]=dict(name=name,path=path,category='bgv' if name.startswith('bgv') else 'voice',subsong=k)
+  elif 'story_s_hmr_' in n and p:
+   img=next(t for t in objects(p) if t.type.name=='Texture2D').read().image
+   img.thumbnail((640,360))
+   out=io.BytesIO();img.save(out,'PNG');thumb=out.getvalue()
+  elif live and f'l2d_{i}.asset_' in n:
+   moc(p)
+   model=f'moc/l2d_{i}.moc3'
+   files[model]=[archive(p),'moc',None]
+  elif live and f'l2d_{i}.prefab_' in n:
+   prefab=p
+   h=archive(p)
+   for t in objects(p):
+    if t.type.name!='Texture2D':continue
+    x=t.read()
+    if not re.fullmatch(r'texture_\d+|GrabMask',x.m_Name):continue
+    path=f'textures/{x.m_Name}.png'
+    textures.append(dict(name=x.m_Name,path=path,width=x.m_Width,height=x.m_Height))
+    files[path]=[h,'texture',x.m_Name]
+  elif live and '.fade.asset_' in n:
+   m=fade(raw(p),metadata=True)
+   if not re.fullmatch(r'[\w. -]+',m['name']):raise ValueError('动作名称异常')
+   motions.append(m)
+   files[m['path']]=[archive(p),'fade',None]
+ if needed-cues.keys():raise ValueError('缺少语音 '+str(sorted(needed-cues.keys())[:2]))
+ if live and not motions:
+  motions,_=embedded(prefab)
+  for m in motions:files[m['path']]=[files['textures/texture_00.png'][0],'clip',m['path']]
+ textures.sort(key=lambda x:x['name'])
+ motions.sort(key=lambda x:x['name'])
+ obj=dict(moc=model,textures=textures,motions=motions)
+ result=dict(scriptBundle=archive(text),story=dict(id=i,sourceId=i,scripts=[s],primaryScript=s['id'],live2d=obj,audio=dict(cues=cues,errors=[])),files=files)
+ if live:
+  if not model or not motions or 'textures/texture_00.png' not in files:raise ValueError('模型资源不足')
+  groups=defaultdict(list)
+  for m in motions:
+   group=groups[m['group']]
+   m['index']=len(group)
+   group.append(dict(File=m['path'],FadeInTime=m['fadeInTime'],FadeOutTime=m['fadeOutTime']))
+  refs=dict(Moc=model,Textures=[x['path'] for x in textures if x['name'].startswith('texture_')],Motions=groups)
+  obj['model3']=i+'.model3.json'
+  result['model']=dict(Version=3,FileReferences=refs,Groups=[],HitAreas=[])
+ return result,thumb

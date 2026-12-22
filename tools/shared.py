@@ -55,7 +55,7 @@ def sound(p,dst,kind):
    ogg.replace(dst)
   else:wav.replace(dst)
 
-def shared(ids,progress=print):
+def shared(required,progress=print):
  base=D/'data'
  char=base/'chara'
  bg=base/'backgrounds/novel'
@@ -71,9 +71,7 @@ def shared(ids,progress=print):
 
   if not (a or c or b):continue
   key=(a or c or b)[1]
-  if not p:
-   errors[key]='缺少缓存'
-   continue
+  if key not in required and not (c and key[:6] in required):continue
   try:
    if a:
     kind='BGM' if key.startswith('bgm') else 'se'
@@ -86,6 +84,7 @@ def shared(ids,progress=print):
      meta=read(dest)
      if (dest.parent/'Body.png').is_file() and all((dest.parent/f).is_file() for f in meta['faces'].values()):continue
     except (OSError,ValueError,KeyError):pass
+   if not p:raise ValueError("缺少缓存")
    if a:sound(p,dest,kind)
    elif c:
     with tempfile.TemporaryDirectory(dir=D/'staging') as td:
@@ -114,7 +113,7 @@ def shared(ids,progress=print):
   except Exception as e:errors[key]=str(e)
  write(R/'shared-versions.json',versions)
  from emotions import emotions
- emotions(bundles,versions,errors)
+ emotions(bundles,versions,errors,required)
  write(R/'shared-versions.json',versions)
  audit(bundles)
  characters=[dict(id=f.parent.name.upper(),body='Body.png') for f in sorted(char.glob('*/meta.json')) if re.fullmatch(r'\d{9}[gx]',f.parent.name)]
@@ -131,5 +130,16 @@ def shared(ids,progress=print):
   stats[kind]=len(cues)
  write(R/'shared.json',dict(errors=errors,**stats))
  progress(f'公共素材 {stats}，待核对 {len(errors)}')
-if __name__=='__main__':
- shared({m[1] for n,p in read(R/'bundles.json').values() if (m:=re.search(r'hmr_(\d{6})\d{5}\.txt_',n))})
+
+def dependencies(records):
+ result=set()
+ for i,rev in records.items():
+  t=read(D/'store/records'/i/rev/'manifest.json')['story']
+  result.add(i[:6])
+  for c in t['scripts'][0]['commands']:
+   for arg in c['args']:
+    key=arg.strip().lower()
+    if re.fullmatch(r'abg\d+[a-z]?|(?:bgm|se)\d+|\d{7,9}[gx]?',key):result.add(key)
+    if 'charaemo' in c['command'].lower():result.add(key)
+    if 'charaload' in c['command'].lower() and key[:6].isdigit():result.add(key[:6])
+ return result

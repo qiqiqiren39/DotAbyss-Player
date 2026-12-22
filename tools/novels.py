@@ -4,8 +4,7 @@ from threading import Event
 import re
 from catalog import D, R, read, write
 
-ASSETS = D/'data_r18_all'
-CACHE_DIR = ASSETS/'locale'
+CACHE_DIR = D/'locale'
 
 def prefetch(ids,manifest,progress=print):
  from character_names import digest, fetch, CDN
@@ -43,7 +42,7 @@ def prefetch(ids,manifest,progress=print):
    if n%50==0:progress(f'同步翻译 {n}/{len(ids)}')
  return versions,errors,stats
 
-def sync_novels(library,manifest,progress=print):
+def sync_novels(library,scripts,manifest,progress=print):
  rows=library['stories']
  versions,errors,stats=prefetch([s['id'] for s in rows],manifest,progress)
  lines=Counter();fallback={}
@@ -51,18 +50,13 @@ def sync_novels(library,manifest,progress=print):
   scene=row['id']
   version=versions[scene]
   table=read(CACHE_DIR/(scene+'.json'))['table'] if version else {}
-  data=read(ASSETS/row['path'])
-  local=data.get('localLines',[])
   counts=Counter()
-  for i,m in enumerate(data['scripts'][0]['messages']):
-   if not m['message']:continue
-   line=local[i] if i<len(local) else {}
-   valid=line.get('original')==m['message'] and line.get('speaker')==m['speaker'] and line.get('text','').strip()
-   counts['upstream' if (table.get(m['message']) or '').strip() else 'local' if valid else 'ja']+=1
-  translated=counts['upstream']+counts['local']
+  for m in scripts[scene]:
+   if m['message']:counts['upstream' if (table.get(m['message']) or '').strip() else 'ja']+=1
+  translated=counts['upstream']
   lines.update(counts)
   row.update(translation=version,cn=bool(translated),partial=bool(translated and counts['ja']))
-  stats['upstream' if counts['upstream'] else 'local' if counts['local'] else 'ja']+=1
+  stats['upstream' if counts['upstream'] else 'ja']+=1
   if counts['ja']:fallback[scene]=counts
  library['stats']['cn']=sum(s['cn'] for s in rows)
  write(R/'translations.json',dict(scenes=stats,lines=lines,errors=errors,fallback=fallback))

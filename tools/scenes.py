@@ -1,67 +1,37 @@
 from import_scene import *
-from concurrent.futures import ProcessPoolExecutor, as_completed
-import hashlib,os
-A=D/'data_r18_all'
-PC=A/'pc'
-def fingerprint(g):
- return hashlib.sha256('\n'.join(sorted(g)).encode()).hexdigest()
-def intact(out):
- try:
-  t=read(out/'story.json')
-  live=t['live2d']
-  paths=[c['path'] for c in t['audio']['cues'].values()]
-  if live.get('model3'):
-   refs=read(out/live['model3'])['FileReferences']
-   paths.extend([refs['Moc'],*refs['Textures'],*(m['path'] for m in live['motions'])])
-  return bool(t['scripts'][0]['messages']) and all((out/p).stat().st_size for p in paths)
- except (OSError,KeyError,IndexError,TypeError,ValueError):return False
+from catalog import R,write,read,scan
+from concurrent.futures import ProcessPoolExecutor,as_completed
 
 def install(i,g):
- out=PC/i
- rev=fingerprint(g)
- temp=D/'staging'/i
- backup=D/'staging'/(i+'.previous')
- if backup.exists() and not out.exists():backup.rename(out)
- if (out/'story.json').exists() and (out/'version').exists() and (out/'version').read_text()==rev and intact(out):return False
- if any(not p for p in g.values()):raise ValueError('缓存未齐')
- if backup.exists():raise ValueError('存在待核对备份')
- # A revision can reuse filenames for new content. Do not mix staged outputs.
- marker=temp/'revision'
- if temp.exists() and (not marker.exists() or marker.read_text()!=rev):
-  if not temp.resolve().is_relative_to((D/'staging').resolve()):raise ValueError('临时路径异常')
-  shutil.rmtree(temp)
- temp.mkdir(exist_ok=True)
- marker.write_text(rev)
- report=convert(i,g)
- if not report['ready'] or not intact(temp):raise ValueError('转换不完整，详见 '+i+'.json')
- (temp/'version').write_text(rev)
- if out.exists():
-  try:old=read(out/'story.json')
-  except (OSError,ValueError):old={}
-  if old.get('localLines'):
-   from library import entry
-   entry(i,temp,'',validate_only=True)
-  out.rename(backup)
- try:temp.rename(out)
- except:
-  if backup.exists():backup.rename(out)
-  raise
- if backup.exists():shutil.rmtree(backup)
- return True
+ rev=hashlib.sha256(('v2\n'+'\n'.join(sorted(g))).encode()).hexdigest()
+ folder=RECORDS/i/rev
+ path=folder/'manifest.json'
+ if path.exists():
+  try:
+   if intact(read(path)):return rev,False
+  except (OSError,KeyError,IndexError,AttributeError,ValueError,TypeError):pass
+ record,thumb=convert(i,g)
+ folder.mkdir(exist_ok=True,parents=True)
+ if thumb:
+  tmp=folder/'thumb.tmp'
+  tmp.write_bytes(thumb);tmp.replace(folder/'thumb.png')
+ write(path,record)
+ return rev,True
 
 def extract(groups,progress=print):
- PC.mkdir(parents=True,exist_ok=True)
- (D/'staging').mkdir(exist_ok=True)
- failed={};updated=[]
+ for p in (ASSETS,RECORDS,D/'staging'):p.mkdir(parents=True,exist_ok=True)
+ failed={};updated=[];ready={}
  with ProcessPoolExecutor(max_workers=min(6,max(1,(os.cpu_count() or 2)//2))) as pool:
   jobs={pool.submit(install,i,g):i for i,g in sorted(groups.items()) if any('.txt_' in n for n in g)}
   for n,job in enumerate(as_completed(jobs),1):
    i=jobs[job]
    try:
-    if job.result():updated.append(i)
+    rev,changed=job.result()
+    ready[i]=rev
+    if changed:updated.append(i)
    except Exception as e:failed[i]=str(e)
-   if n%10==0 or n==len(jobs):progress(f'剧情 {n}/{len(jobs)}，更新 {len(updated)}，未完成 {len(failed)}')
+   if n%20==0 or n==len(jobs):progress(f'剧情 {n}/{len(jobs)}，更新 {len(updated)}，未完成 {len(failed)}')
  write(R/'extraction.json',dict(updated=updated,failed=failed))
- return updated,failed
+ return ready,updated,failed
 
 if __name__=='__main__':extract(scan()[0])

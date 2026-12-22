@@ -1,6 +1,6 @@
 const DATA_ROOT = './data/';
 
-const R18_DATA_ROOT = './data_r18_all/';
+const MEDIA_ROOT = './media/';
 const CHARA_DATA_ROOT = `${DATA_ROOT}chara/`;
 const CHARA_EMOTION_ROOT = `${DATA_ROOT}emotion/charastand/`;
 const EMOTION_KEYS = ["anger", "bepeevish", "dull", "elated", "exclamation", "exclaques", "flash", "flower", "heart", "imagination", "laugh", "panic", "question", "shock", "shy", "silence", "sleepy", "speak", "spirits", "sweat", "trouble", "twinkle"];
@@ -179,7 +179,7 @@ function applyTextOpacity(value) {
 async function loadIndex() {
   app.index = await fetchJson('./library.json');
   const characterIndex=await fetchJson(CHARA_DATA_ROOT+'index.json');
-  app.index.stories.forEach(s=>s.dataRoot=R18_DATA_ROOT);
+  app.index.stories.forEach(s=>s.dataRoot=MEDIA_ROOT);
   buildCharacterRooms(characterIndex.characters || []);
   app.globalAudio = await loadGlobalAudioSources();
   app.emotionAssets = await loadEmotionAssetsFromParts();
@@ -324,8 +324,9 @@ function applyDialogue(script){
 async function loadStoryData(meta) {
  const root=meta.dataRoot,path=meta.path;
  const data=await fetchJson(root+path), script=data.scripts[0];
+ const lines=await fetchJson(root+meta.id+'/lines.json');
  let jp=script.messages;
- const snapshot=meta.translation?await fetchJsonOptional(root+'locale/'+meta.id+'.json',null):null;
+ const snapshot=meta.translation?await fetchJsonOptional('./locale/'+meta.id+'.json',null):null;
  const table=snapshot?.version===meta.translation?snapshot?.table:null;
 
  const names=app.index.speakerNames||{}, owner=nameEntry(meta);
@@ -335,7 +336,7 @@ async function loadStoryData(meta) {
    const translated=base && base===owner?.speakerJa?owner.speakerCn:names[base];
    const speakerCn=names[speaker] || (translated?speaker.replace(base,()=>translated):speaker);
    const text=table?.[message];
-   const local=data.localLines?.[i];
+   const local=lines[i];
    const match=local?.original===message && local?.speaker===speaker;
    const messageCn=text?.trim()?text:match && local.text?.trim()?local.text:message;
    return {speaker,message,speakerCn:match && speakerCn===speaker && local.name ? local.name : speakerCn,messageCn};
@@ -415,9 +416,9 @@ function buildLabels(commands) {
 }
 
 function storyBasePath(meta = app.storyMeta) {
-  // 中文模式只替换 story.json；Live2D、音频等资源继续从日文故事目录读取。
-  const root = meta?.dataRoot || DATA_ROOT;
-  const path = String(meta?.path || `stories/${app.story?.id || ''}/story.json`);
+  if (!meta) return MEDIA_ROOT;
+  const root = meta.dataRoot;
+  const path = meta.path;
   const slash = path.lastIndexOf('/');
   return `${root}${slash >= 0 ? path.slice(0, slash + 1) : ''}`;
 }
@@ -2443,7 +2444,7 @@ class NovelModelLive2D {
     this.basePath = basePath;
     this.storyId = String(story?.id || story?.sourceId || '');
     this.buildMotionMap(story.live2d);
-    await this.preloadMotionCurves();
+    const curvesReady = this.preloadMotionCurves();
     const fallback = story.live2d?.textures?.find((texture) => texture.name === 'texture_00') || story.live2d?.textures?.[0];
     if (fallback) {
       el.fallbackTexture.src = `${basePath}${fallback.path}`;
@@ -2451,12 +2452,14 @@ class NovelModelLive2D {
       this.hasFallbackTexture = true;
     }
     if (!story.live2d?.model3 || !window.PIXI?.live2d?.Live2DModel) {
+      await curvesReady;
       setStatus(this.hasFallbackTexture ? 'Live2D fallback texture' : '');
       return;
     }
     try {
       this.ensurePixi();
       this.model = await window.PIXI.live2d.Live2DModel.from(`${basePath}${story.live2d.model3}`);
+      await curvesReady;
       this.model.visible = false;
       this.model.autoInteract = false;
       this.disableSdkIdleMotion();
@@ -2609,11 +2612,12 @@ class NovelModelLive2D {
   }
 
   async preloadMotionCurves() {
-    const unique = new Set(this.motionMap.values());
-    await Promise.all(Array.from(unique, async (motion) => {
+    const basePath = this.basePath;
+    const pending = [...new Set(this.motionMap.values())];
+    const load = async (motion) => {
       if (!motion.path) return;
       try {
-        motion.data = await fetchJson(`${this.basePath}${motion.path}`);
+        motion.data = await fetchJson(`${basePath}${motion.path}`);
         if (this.storyId === '10310100012' && Array.isArray(motion.data?.Curves)) {
           let foundParam4 = false;
           motion.data.Curves = motion.data.Curves.filter((curve) => {
@@ -2645,6 +2649,9 @@ class NovelModelLive2D {
       } catch (error) {
         motion.data = null;
       }
+    };
+    await Promise.all(Array.from({length: 4}, async () => {
+      while (pending.length) await load(pending.shift());
     }));
   }
 

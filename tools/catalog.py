@@ -37,7 +37,7 @@ def scan():
   if m:groups[m[1]][n]=files.get(h)
   thumb=re.search(r'story_s_hmr_(\d{10})\.png_',n)
   if thumb:groups[thumb[1]+'2'][n]=files.get(h)
- existing={p.name for p in (D/'data_r18_all/pc').glob('*') if p.is_dir()}
+ existing={p.name for p in (D/'store/records').glob('*') if p.is_dir()}
  scenes={}
  for id,g in sorted(groups.items()):
   if not any('_l2d_' in n for n in g):continue

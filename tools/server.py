@@ -1,7 +1,9 @@
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import os, json, threading, time, urllib.parse, sys, webbrowser, shutil
-import setup_ui
+import setup_ui,re
+from media import Media
+media=Media()
 root=Path(__file__).resolve().parents[1]
 os.chdir(root)
 state=root/'userdata/library.json'
@@ -40,6 +42,34 @@ class Handler(SimpleHTTPRequestHandler):
    if state.exists():shutil.copyfile(state,state.with_suffix('.bak'))
    tmp.replace(state)
   self.send_response(204);self.end_headers()
+ def send_media(self,key):
+  try:data=media.get(key)
+  except (KeyError,FileNotFoundError):
+   if key.startswith('data/'):return super().send_head()
+   return self.send_error(404)
+  except Exception as exc:
+   print('资源读取失败',key,exc,flush=True)
+   return self.send_error(500)
+  size=len(data)
+  start,end=0,size-1
+  header=self.headers.get('Range')
+  if header:
+   match=re.fullmatch(r'bytes=(\d*)-(\d*)',header)
+   if not match or not any(match.groups()):return self.send_error(416)
+   a,b=match.groups()
+   start=int(a) if a else max(0,size-int(b))
+   if a and b:end=min(end,int(b))
+   if start>end:
+    self.send_response(416);self.send_header('Content-Range',f'bytes */{size}');self.end_headers();return
+   self.send_response(206)
+   self.send_header('Content-Range',f'bytes {start}-{end}/{size}')
+  else:self.send_response(200)
+  self.send_header('Accept-Ranges','bytes')
+  self.send_header('Content-Type',self.guess_type(key))
+  self.send_header('Content-Length',str(end-start+1))
+  self.end_headers()
+  if self.command=='GET':self.wfile.write(memoryview(data)[start:end+1])
+
  def send_head(self):
   global last
   if not self.allowed():return self.send_error(403)
@@ -55,17 +85,23 @@ class Handler(SimpleHTTPRequestHandler):
    return
   p=Path(self.translate_path(self.path)).resolve()
   if p==root:
-   if not (root/'library.json').exists():
+   if not setup_ui.installed():
     self.send_response(302);self.send_header('Location','/setup.html');self.end_headers();return
    p=root/'index.html'
-  if not p.is_relative_to(root) or p.relative_to(root).parts[0] not in ('setup.html','index.html','library.json','style.css','src','assets','vendor','icons','data','data_r18_all'):return self.send_error(403)
+  if not p.is_relative_to(root):return self.send_error(403)
+  key=p.relative_to(root).as_posix()
+  if key=='library.json' or key.startswith('media/'):return self.send_media(key)
+  if key.startswith('data/') and (not p.is_file() or key.endswith('/index.json')):return self.send_media(key)
+  if key.startswith('locale/') and p.suffix=='.json':return super().send_head()
+  if p.relative_to(root).parts[0] not in ('setup.html','index.html','library.json','style.css','src','assets','vendor','icons','data'):return self.send_error(403)
   return super().send_head()
  def do_GET(self):
   try:super().do_GET()
   except (BrokenPipeError,ConnectionResetError,ConnectionAbortedError):pass
-with Server(('127.0.0.1',0),Handler) as srv:
- host='127.0.0.1:'+str(srv.server_port)
- url='http://'+host+'/'
- webbrowser.open(url+('setup.html' if '--update' in sys.argv else ''))
- srv.timeout=2
- while setup_ui.status['phase']=='running' or time.monotonic()-last<300:srv.handle_request()
+if __name__=='__main__':
+ with Server(('127.0.0.1',0),Handler) as srv:
+  host='127.0.0.1:'+str(srv.server_port)
+  url='http://'+host+'/'
+  webbrowser.open(url+('setup.html' if '--update' in sys.argv else ''))
+  srv.timeout=2
+  while setup_ui.status['phase']=='running' or time.monotonic()-last<300:srv.handle_request()
