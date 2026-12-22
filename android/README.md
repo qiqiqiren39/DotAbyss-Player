@@ -1,4 +1,4 @@
-# Android 端播放验证版 0.4
+# Android 端播放验证版 0.4.1
 
 运行环境：Android 11 以上 ARM64。无线调试使用 Android 系统配对，连接固定到本机回环地址。不再安装或调用 Shizuku。Android 10 没有此配对入口。
 

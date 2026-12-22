@@ -92,6 +92,37 @@ function sample(a,t){
   return a[k+1]+(a[k+3]-a[k+1])*(t-a[k])/(a[k+2]-a[k]);
 }
 
+// Unity uses these meshes as shader masks, not visible artwork. Cubism
+// refreshes opacity on update, so filter only during the actual draw.
+function filterShaderMasks(internal){
+  const drawables=internal.coreModel._model.drawables;
+  const masks=[];
+  drawables.ids.forEach((id,i)=>{
+    if(id.startsWith('Mosaic_')||id.startsWith('MosaicInsted_'))masks.push(i);
+  });
+  if(!masks.length)return;
+  const saved=new Float32Array(masks.length);
+  const draw=internal.draw;
+  let reported=false;
+  internal.draw=function(gl){
+    const alpha=drawables.opacities;
+    for(let i=0;i<masks.length;i++){
+      saved[i]=alpha[masks[i]];
+      alpha[masks[i]]=0;
+    }
+    try{
+      const result=draw.call(this,gl);
+      if(!reported&&saved.some(value=>value>0)){
+        console.log('Stage masks '+masks.length+' active '+saved.filter(value=>value>0).length);
+        reported=true;
+      }
+      return result;
+    }finally{
+      for(let i=0;i<masks.length;i++)alpha[masks[i]]=saved[i];
+    }
+  };
+}
+
 async function start(){
   const app=new PIXI.Application({resizeTo:window,backgroundColor:0x111621,autoDensity:true,
       resolution:Math.min(devicePixelRatio,2)});
@@ -100,6 +131,7 @@ async function start(){
   const model=await PIXI.live2d.Live2DModel.from(location.origin+'/model.model3.json',{autoInteract:false});
   app.stage.addChild(model);
   const internal=model.internalModel, core=internal.coreModel._model;
+  filterShaderMasks(internal);
   model.anchor.set(.5,.5);
   const fit=()=>{
     model.position.set(innerWidth/2,innerHeight/2);
