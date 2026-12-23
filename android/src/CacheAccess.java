@@ -43,8 +43,14 @@ interface CacheAccess {
             File[] dirs=new File(home,source+"/UnityCache/Shared").listFiles();
             if(dirs!=null)for(File dir:dirs){
                 File[] versions=dir.listFiles();
-                if(versions!=null)for(File v:versions)if(new File(v,"__data").isFile() && v.getName().matches("[a-f0-9]{32}"))
-                    files.put(v.getName(),new File(v,"__data"));
+                if(versions!=null)for(File v:versions)if(v.getName().matches("[a-f0-9]{32}")){
+                    File data=new File(v,"__data");
+                    if(data.isFile())files.put(v.getName(),data);
+                    else{
+                        File[] music=v.listFiles(f->f.getName().matches("bgm[0-9]+\\.awb_"+v.getName()));
+                        if(music!=null && music.length==1)files.put(v.getName(),music[0]);
+                    }
+                }
             }
             return files.keySet();
         }

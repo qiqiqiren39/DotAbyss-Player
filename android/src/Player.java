@@ -24,6 +24,35 @@ public final class Player extends Activity {
     private Stage stage;
     private WebView web;
     private Media media;
+    private Soundtrack soundtrack;
+    private ImageView backdrop;
+    private CastView cast;
+    private File home;
+    private volatile String background="";
+
+    private void present(Dialogue.Pose pose){
+        if(ready&&!failed)stage.show(pose);
+        if(audible&&resumed)soundtrack.show(pose.scene);
+        else soundtrack.stop();
+        cast.show(pose.scene,home,worker);
+        String name=pose.scene.background;
+        if(name.equals(background))return;
+        background=name;
+        backdrop.setImageDrawable(null);
+        if(name.isEmpty())return;
+        worker.execute(()->{
+            if(!name.equals(background))return;
+            try{
+                Media.Texture texture=new Media.Texture(new File(home,name+".tex"));
+                android.graphics.Bitmap bitmap=texture.bitmap(new File(home,name+".resS"));
+                runOnUiThread(()->{
+                    if(isDestroyed()||!name.equals(background)){bitmap.recycle();return;}
+                    backdrop.setImageBitmap(bitmap);
+                    Log.i("AbyssPlayer","Background "+texture.width+"x"+texture.height);
+                });
+            }catch(IOException|RuntimeException e){Log.w("AbyssPlayer","Background unavailable");}
+        });
+    }
     private TextView speaker,text,notice;
     private Button prev,next,auto,sound,framing;
     private enum Framing {
@@ -67,10 +96,15 @@ public final class Player extends Activity {
 
     @Override public void onCreate(Bundle state){
         super.onCreate(state);
-        File home=new File(getFilesDir(),getIntent().getBooleanExtra("previous",false)?"previous":"current");
+        home=new File(getFilesDir(),getIntent().getBooleanExtra("previous",false)?"previous":"current");
         FrameLayout frame=new FrameLayout(this);
         frame.setBackgroundColor(0xff111621);
         if(Build.VERSION.SDK_INT>=30)getWindow().setDecorFitsSystemWindows(false);
+        backdrop=new ImageView(this);
+        backdrop.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        frame.addView(backdrop);
+        cast=new CastView(this);
+        frame.addView(cast);
         web=new WebView(this);
         frame.addView(web);
         View advance=new View(this);
@@ -80,7 +114,7 @@ public final class Player extends Activity {
             else panel.setVisibility(View.VISIBLE);
         });
         advance.setOnLongClickListener(v->{
-            if(lines==null||!ready||failed||!web.isShown())return false;
+            if(lines==null||loading)return false;
             panel.setVisibility(panel.getVisibility()==View.VISIBLE?View.GONE:View.VISIBLE);
             return true;
         });
@@ -136,7 +170,7 @@ public final class Player extends Activity {
         notice.setGravity(Gravity.CENTER);
         notice.setText("读取中…");
         progress.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
-            public void onStartTrackingTouch(SeekBar b){pause();}
+            public void onStartTrackingTouch(SeekBar b){pause();soundtrack.stop();}
             public void onProgressChanged(SeekBar b,int p,boolean user){
                 if(user && lines!=null)notice.setText("跳至 "+(p+1)+" / "+lines.size());
             }
@@ -166,7 +200,8 @@ public final class Player extends Activity {
         next=button(bar,"下句",()->move(1));
         setContentView(frame);
         stage=new Stage(web,home,()->finishLoading(true),loadTimeout);
-        media=new Media(home);
+        media=new Media(home,"voice");
+        soundtrack=new Soundtrack(home,this);
         worker.execute(()->read(home));
     }
 
@@ -207,6 +242,7 @@ public final class Player extends Activity {
 
     private void move(int delta){
         if(lines==null)return;
+        if(delta<0 || position+delta>=lines.size())soundtrack.stop();
         if(waitIndex>=0){
             if(delta<0)show(position);
             else if(lines.get(position+1).before.get(waitIndex).skippable)endWait.run();
@@ -232,8 +268,8 @@ public final class Player extends Activity {
         notice.setText(wait.skippable?"轻点跳过":"剧情过渡中");
         if(ready&&!failed){
             web.setVisibility(wait.pose.visible?View.VISIBLE:View.INVISIBLE);
-            stage.show(wait.pose);
         }
+        present(wait.pose);
         Log.i("AbyssPlayer","Wait "+wait.ms+" ms before line "+(position+2));
         timer.postDelayed(endWait,wait.ms);
     }
@@ -248,7 +284,7 @@ public final class Player extends Activity {
         text.setText(line.text);
         text.scrollTo(0,0);
         String count=(i+1)+" / "+lines.size();
-        notice.setText(count+(!ready || failed?"   ·   文字模式":""));
+        notice.setText(count+(failed?"   ·   模型不可用":""));
         if(!ready||failed||!line.pose.visible||i+1==lines.size())panel.setVisibility(View.VISIBLE);
         progress.setProgress(i);
         prev.setEnabled(i>0);
@@ -259,8 +295,8 @@ public final class Player extends Activity {
             notice.setText(count+"   ·   模型加载中");
             return;
         }
-        if(ready&&!failed)stage.show(line.pose);
-        if(audible && resumed)media.play(line.voice,this,()->notice.setText(count+"   ·   该句语音不可用"));
+        present(line.pose);
+        if(audible && resumed)media.play(line.voice,this,1,()->notice.setText(count+"   ·   该句语音不可用"));
         else media.stop();
         schedule();
     }
@@ -311,12 +347,12 @@ public final class Player extends Activity {
     }
 
     @Override public void onPause(){
-        resumed=false;pause();media.stop();web.onPause();super.onPause();
+        resumed=false;pause();media.stop();soundtrack.stop();web.onPause();super.onPause();
     }
 
     @Override public void onDestroy(){
         web.removeCallbacks(loadTimeout);
-        worker.shutdownNow();media.close();
+        worker.shutdownNow();media.close();soundtrack.close();
         ((ViewGroup)web.getParent()).removeView(web);web.destroy();super.onDestroy();
     }
 }

@@ -9,10 +9,23 @@ public final class DialogueCheck {
             +"l2dmessage,Name,Second,,vc_1_2_3\nl2dmotion,Scene02\n"
             +"l2dmotion,EyeOpen01\nmessage,,Third\ncleanall,ALL\nmessage,,End");
         if(lines.size()!=4 || !lines.get(0).text.equals("Start\nHere") ||
-            !lines.get(1).voice.equals("vc_1_2_3") || lines.get(3).visible)
+            !lines.get(1).voice.equals("vc_1_2_3") || lines.get(3).pose.visible)
             throw new AssertionError("Dialogue parsing");
-        if(!lines.get(1).motions.equals(List.of("scene01_loop","eyeopen03")) ||
-            !lines.get(2).motions.equals(List.of("scene02","eyeopen01")))
+        if(!lines.get(1).pose.motions.equals(List.of("scene01_loop")) ||
+            !lines.get(1).pose.steps.get(2000).equals(List.of("scene01_loop","eyeopen03")) ||
+            !lines.get(2).pose.motions.equals(List.of("scene02","eyeopen01")))
             throw new AssertionError("Seeking must restore the earlier motion state");
+        lines=Dialogue.parse("bg,abg12\nbgmplay,m,bgm12\ncharaload,a,100301000G\n"
+            +"charashowalpha,a,1,0\nasyncseplay,s,se12,0,1,CONT,1\nmessage,,One\n"
+            +"asynccharaface,a,FaceFun\ncharamove,a,Set,X,400,0\nmessage,,Two\n"
+            +"charahide,a,0\nmessage,,Three\ncleanall\nmessage,,End");
+        Dialogue.Scene first=lines.get(0).pose.scene,second=lines.get(1).pose.scene;
+        if(!first.actors.get("a").face.equals("normal") || first.actors.get("a").x!=0 ||
+            !second.actors.get("a").face.equals("fun") || second.actors.get("a").x!=400 ||
+            second.actors.get("a").alpha!=1 || lines.get(2).pose.scene.actors.get("a").alpha!=0 ||
+            !lines.get(3).pose.scene.actors.isEmpty())throw new AssertionError("Portrait snapshots");
+        if(first.effects.get(0).delay!=1000 || !second.effects.isEmpty() ||
+            !second.background.equals("abg12") || !second.music.cue.equals("bgm12"))
+            throw new AssertionError("Persistent layers and transient cues");
     }
 }

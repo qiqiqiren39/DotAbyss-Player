@@ -55,7 +55,11 @@ final class UnityBundle {
     }
 
     interface Visitor { void read(int type, ByteBuffer data) throws IOException; }
+    interface ObjectVisitor { void read(long id,int type,ByteBuffer data) throws IOException; }
     static void unpack(byte[] file, Visitor visitor) throws IOException {
+        unpack(file,(id,type,data)->visitor.read(type,data));
+    }
+    static void unpack(byte[] file, ObjectVisitor visitor) throws IOException {
         ByteBuffer b=ByteBuffer.wrap(file);
         check(zero(b).equals("UnityFS") && b.getInt()==8);
         zero(b); zero(b);
@@ -87,10 +91,10 @@ final class UnityBundle {
             check(offset>=0 && offset<=total && len>=0 && len<=total-offset);
             data.clear(); data.position((int)offset); data.limit((int)(offset+len));
             if ((kind&4)!=0) objects(data.slice(),visitor);
-            else if (name.endsWith(".resS")) visitor.read(-1,data.slice());
+            else if (name.endsWith(".resS")) visitor.read(0,-1,data.slice());
         }
     }
-    static void objects(ByteBuffer b, Visitor visitor) throws IOException {
+    static void objects(ByteBuffer b, ObjectVisitor visitor) throws IOException {
         check(b.getInt(8)==22 && b.get(16)==0);
         int base=Math.toIntExact(b.getLong(32));
         b.position(48); b.order(ByteOrder.LITTLE_ENDIAN);
@@ -114,13 +118,13 @@ final class UnityBundle {
         int objects=b.getInt();
         check(objects>=0 && objects<=100000);
         for(int i=0;i<objects;i++) {
-            align(b,4); b.getLong();
+            align(b,4); long id=b.getLong();
             long offset=b.getLong();
             int len=b.getInt(), type=b.getInt();
             check(offset>=0 && offset<=b.limit()-base && len>=0 && len<=b.limit()-base-offset && type>=0 && type<count);
             ByteBuffer obj=b.duplicate();
             obj.position(base+(int)offset); obj.limit(obj.position()+len);
-            visitor.read(types[type],obj.slice().order(ByteOrder.LITTLE_ENDIAN));
+            visitor.read(id,types[type],obj.slice().order(ByteOrder.LITTLE_ENDIAN));
         }
     }
     static byte[] field(ByteBuffer b) throws IOException {

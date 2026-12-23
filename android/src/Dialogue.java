@@ -7,12 +7,107 @@ final class Dialogue {
     final List<Wait> before;
     final Pose pose;
 
+    static final class Sound {
+        final String tag,cue;
+        final int delay;
+        final float volume;
+        Sound(String[] a,int delay,int level){
+            tag=a[1];cue=a[2];this.delay=delay;
+            float value=1;
+            if(a.length>level)try{value=Float.parseFloat(a[level]);}catch(NumberFormatException ignored){}
+            volume=Float.isFinite(value)?Math.min(1,Math.max(0,value)):1;
+        }
+    }
+
+    static final class Actor {
+        final String id;
+        String face="normal";
+        boolean closed;
+        float x,y,alpha,scale=1;
+        Actor(String id){this.id=id;}
+        Actor(Actor a){
+            id=a.id;face=a.face;closed=a.closed;
+            x=a.x;y=a.y;alpha=a.alpha;scale=a.scale;
+        }
+        void update(String cmd,String[] a){
+            String arg=a.length>2?a[2].toLowerCase(Locale.ROOT):"";
+            switch(cmd){
+                case "charashow":alpha=1;break;
+                case "charahide":alpha=0;break;
+                case "charashowalpha":alpha=Math.max(0,Math.min(1,number(arg)));break;
+                case "charascale":scale=Math.max(.05f,Math.min(5,number(arg)));break;
+                case "charaface":
+                    if(arg.equals("eyeclose"))closed=true;
+                    else if(arg.equals("eyeopen"))closed=false;
+                    else face=arg.startsWith("face")?arg.substring(4):arg;
+                    break;
+                case "charamove":
+                    if(a.length<5)break;
+                    float v=number(a[4]);
+                    boolean relative=!arg.equals("set")&&!arg.endsWith("target");
+                    switch(a[3].toLowerCase(Locale.ROOT)){
+                        case "y":case "charaheight":y=(relative?y:0)+v;return;
+                        case "leftd":v-=200;break;
+                        case "rightd":v+=200;break;
+                        case "leftt":v-=300;break;
+                        case "rightt":v+=300;break;
+                    }
+                    x=(relative?x:0)+v;
+            }
+        }
+        private static float number(String value){
+            try{float n=Float.parseFloat(value);return Float.isFinite(n)?n:0;}
+            catch(NumberFormatException e){return 0;}
+        }
+    }
+
+    static final class Scene {
+        final Map<String,Actor> actors=new LinkedHashMap<>();
+        String background="";
+        Sound music,ambient;
+        final List<Sound> effects=new ArrayList<>();
+        Scene(){}
+        Scene(Scene source){
+            source.actors.forEach((tag,actor)->actors.put(tag,new Actor(actor)));
+            background=source.background;
+            music=source.music;
+            ambient=source.ambient;
+            effects.addAll(source.effects);
+            source.effects.clear();
+        }
+        void update(String[] a){
+            String command=a[0].toLowerCase(Locale.ROOT);
+            String tag=a.length>1?a[1]:"";
+            if(command.equals("charaload") && a.length>2){
+                String id=a[2].toLowerCase(Locale.ROOT);
+                if(id.matches("[0-9]{7,9}[gx]?"))actors.put(tag,new Actor(id));
+            }else if(actors.containsKey(tag))actors.get(tag).update(command.replaceFirst("^async",""),a);
+            switch(command){
+                case "cleanall":actors.clear();background="";music=ambient=null;effects.clear();break;
+                case "bg":background=tag.matches("abg[a-z0-9_]+")?tag:"";break;
+                case "bgmplay":
+                    music=a.length>2 && a[2].matches("bgm[0-9]+")?new Sound(a,0,4):null;
+                    break;
+                case "bgvplay":
+                    if(a.length>2)ambient=new Sound(a,0,3);
+                    break;
+                case "bgmstop":if(music!=null&&(tag.isEmpty()||tag.equals(music.tag)))music=null;break;
+                case "bgvstop":if(ambient!=null&&(tag.isEmpty()||tag.equals(ambient.tag)))ambient=null;break;
+                case "seplay":case "asyncseplay":
+                    if(a.length>2 && a[2].matches("se[0-9]+"))effects.add(new Sound(a,millis(a,6),4));
+                    break;
+            }
+        }
+    }
+
     static final class Pose {
+        final Scene scene;
         final List<String> motions;
         final SortedMap<Integer,List<String>> steps=new TreeMap<>();
         final boolean visible;
 
-        Pose(Map<String,String> state,boolean visible){
+        Pose(Map<String,String> state,boolean visible,Scene scene){
+            this.scene=new Scene(scene);
             motions=new ArrayList<>(state.values());
             this.visible=visible;
         }
@@ -48,8 +143,8 @@ final class Dialogue {
 
     // Consume only the motions due in this interval. Later ones keep their remaining delay.
     private static Pose interval(Map<String,String> state,boolean visible,
-            SortedMap<Integer,List<String>> pending,int duration){
-        Pose pose=new Pose(state,visible);
+            SortedMap<Integer,List<String>> pending,int duration,Scene scene){
+        Pose pose=new Pose(state,visible,scene);
         SortedMap<Integer,List<String>> later=new TreeMap<>();
         for(Map.Entry<Integer,List<String>> step:pending.entrySet()){
             int ms=step.getKey();
@@ -77,9 +172,11 @@ final class Dialogue {
         List<Dialogue> lines=new ArrayList<>();
         SortedMap<Integer,List<String>> pending=new TreeMap<>();
         List<Wait> before=new ArrayList<>();
+        Scene scene=new Scene();
         boolean visible=false;
         for(String row:script.replace("\ufeff","").split("\\r?\\n")){
             String[] a=row.trim().split(",",-1);
+            scene.update(a);
             switch(a[0].toLowerCase(Locale.ROOT)){
                 case "l2dshow":
                     visible=true;
@@ -97,14 +194,14 @@ final class Dialogue {
                 case "wait":case "waitorclick":
                     int ms=millis(a,1);
                     if(ms>0){
-                        Pose pose=interval(state,visible,pending,ms);
+                        Pose pose=interval(state,visible,pending,ms,scene);
                         if(!lines.isEmpty())before.add(new Wait(ms,a[0].equalsIgnoreCase("waitorclick"),pose));
                     }
                     break;
                 case "l2dmessage":visible=true;
                 case "message":
                     if(a.length<3)break;
-                    lines.add(new Dialogue(a,interval(state,visible,pending,Integer.MAX_VALUE),before));
+                    lines.add(new Dialogue(a,interval(state,visible,pending,Integer.MAX_VALUE,scene),before));
                     before=new ArrayList<>();
                     break;
             }

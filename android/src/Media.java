@@ -12,6 +12,7 @@ import java.util.regex.*;
 
 final class Media {
     static { System.loadLibrary("abyss"); }
+    private static native int[] crunched(byte[] data,int w,int h,boolean alpha);
     private static native int[] astc(byte[] data, int w, int h, int block);
     private static native String[] names(String path);
     private static native byte[] pcm(String path, int index);
@@ -31,7 +32,7 @@ final class Media {
     private String cachedCue;
     private byte[] cachedData;
 
-    Media(File folder) { bank=new File(folder,"voice.acb").getPath(); }
+    Media(File folder,String name) { bank=new File(folder,name+".acb").getPath(); }
 
     void stop(){
         generation++;
@@ -54,7 +55,7 @@ final class Media {
                     while(m.find())index.put(m.group(),i+1);
                 }
                 indexed=true;
-                Log.i("AbyssPlayer","Voice cues: "+index.size());
+                Log.i("AbyssPlayer",new File(bank).getName()+" cues: "+index.size());
             }
             Integer id=index.get(cue);
             cachedCue=cue;
@@ -67,7 +68,7 @@ final class Media {
         worker.execute(()->decode(cue));
     }
 
-    void play(String cue, android.app.Activity activity, Runnable failed){
+    void play(String cue, android.app.Activity activity, float volume, Runnable failed){
         stop();
         if(cue.isEmpty())return;
         decoding=true;
@@ -91,18 +92,19 @@ final class Media {
                         .setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
                             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()).build();
                     if(track.write(data,8,data.length-8)!=data.length-8)throw new IllegalStateException();
+                    track.setVolume(volume);
                     track.play();
                     long frames=(data.length-8)/(2L*format.getChannelCount());
                     long duration=frames*1000L/format.getSampleRate();
                     voiceEnd=android.os.SystemClock.uptimeMillis()+duration+350;
-                    Log.i("AbyssPlayer","Voice playing: "+duration+" ms");
+                    Log.i("AbyssPlayer",new File(bank).getName()+" playing: "+duration+" ms");
                 } catch(RuntimeException e){stop();failed.run();}
             });
         });
     }
 
     static final class Texture {
-        final int width,height,block,offset;
+        final int width,height,block,offset,format,packed;
         final String name;
         Texture(File file)throws IOException{
             this(ByteBuffer.wrap(Files.readAllBytes(file.toPath())).order(ByteOrder.LITTLE_ENDIAN));
@@ -112,24 +114,30 @@ final class Media {
             UnityBundle.align(b,4);
             int p=b.position();
             width=b.getInt(p+4);height=b.getInt(p+8);
-            int fmt=b.getInt(p+20);
-            UnityBundle.check(fmt>=48 && fmt<=53 && width>0 && height>0 && width<=4096 && height<=4096);
-            block=new int[]{4,5,6,8,10,12}[fmt-48];
+            format=b.getInt(p+20);
+            int fmt=format;
+            UnityBundle.check(((fmt>=48 && fmt<=53)||fmt==64||fmt==65) && width>0 && height>0 && width<=4096 && height<=4096);
+            block=fmt>=64?0:new int[]{4,5,6,8,10,12}[fmt-48];
+            packed=b.getInt(p+100);
+            UnityBundle.check(packed>0 && packed<=UnityBundle.LIMIT);
             offset=Math.toIntExact(b.getLong(p+92));
         }
         Bitmap decode(byte[] raw)throws IOException{
-            int[] pixels=astc(raw,width,height,block);
+            int[] pixels=block==0?crunched(raw,width,height,format==65):astc(raw,width,height,block);
             UnityBundle.check(pixels!=null);
             return Bitmap.createBitmap(pixels,(height-1)*width,-width,width,height,Bitmap.Config.ARGB_8888);
         }
-        int size(){return ((width+block-1)/block)*((height+block-1)/block)*16;}
-        synchronized byte[] png(File home)throws IOException{
+        int size(){return block==0?packed:((width+block-1)/block)*((height+block-1)/block)*16;}
+        Bitmap bitmap(File file)throws IOException{
             int size=size();
             byte[] raw=new byte[size];
-            try(RandomAccessFile f=new RandomAccessFile(new File(home,"prefab.resS"),"r")){
+            try(RandomAccessFile f=new RandomAccessFile(file,"r")){
                 f.seek(offset);f.readFully(raw);
             }
-            Bitmap bitmap=decode(raw);
+            return decode(raw);
+        }
+        synchronized byte[] png(File home)throws IOException{
+            Bitmap bitmap=bitmap(new File(home,"prefab.resS"));
             try{
                 ByteArrayOutputStream out=new ByteArrayOutputStream();
                 UnityBundle.check(bitmap.compress(Bitmap.CompressFormat.PNG,100,out));

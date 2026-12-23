@@ -4,14 +4,17 @@
 #include "libvgmstream.h"
 #include "libvgmstream_streamfile.h"
 
-static libvgmstream_t* open_track(JNIEnv* env, jstring path, int index) {
+static libvgmstream_t* open_track(JNIEnv* env, jstring path, int index, bool repeat) {
     const char* p = (*env)->GetStringUTFChars(env, path, NULL);
     if (!p) return NULL;
     libstreamfile_t* sf = libstreamfile_open_from_stdio(p);
     (*env)->ReleaseStringUTFChars(env, path, p);
     if (!sf) return NULL;
     libvgmstream_config_t config = {0};
-    config.ignore_loop = true;
+    config.ignore_loop = !repeat;
+    config.allow_play_forever = repeat;
+    config.play_forever = repeat;
+    config.force_loop = repeat;
     config.force_sfmt = LIBVGMSTREAM_SFMT_PCM16;
     libvgmstream_t* v = libvgmstream_create(sf, index, &config);
     libstreamfile_close(sf);
@@ -22,7 +25,7 @@ JNIEXPORT jobjectArray JNICALL Java_org_dotabyss_player_Media_names(JNIEnv* env,
     jobjectArray result = NULL;
     int count = 1;
     for (int i = 1; i <= count; ++i) {
-        libvgmstream_t* v = open_track(env, path, i);
+        libvgmstream_t* v = open_track(env, path, i, false);
         if (!v) return NULL;
         if (i == 1) {
             count = v->format->subsong_count;
@@ -45,7 +48,7 @@ JNIEXPORT jobjectArray JNICALL Java_org_dotabyss_player_Media_names(JNIEnv* env,
 
 // Return sample rate, channel count and interleaved signed PCM in native little endian.
 JNIEXPORT jbyteArray JNICALL Java_org_dotabyss_player_Media_pcm(JNIEnv* env, jclass cls, jstring path, jint index) {
-    libvgmstream_t* v = open_track(env, path, index);
+    libvgmstream_t* v = open_track(env, path, index, false);
     if (!v) return NULL;
     jbyteArray result = NULL;
     int channels = v->format->channels;
@@ -63,4 +66,32 @@ JNIEXPORT jbyteArray JNICALL Java_org_dotabyss_player_Media_pcm(JNIEnv* env, jcl
     }
     libvgmstream_free(v);
     return result;
+}
+
+// Stream handles stay on one playback worker from open through release.
+JNIEXPORT jlong JNICALL Java_org_dotabyss_player_Soundtrack_open(JNIEnv* env, jclass cls, jstring path, jintArray format, jboolean repeat) {
+    libvgmstream_t* v = open_track(env, path, 1, repeat);
+    if (!v) return 0;
+    jint info[] = {v->format->sample_rate, v->format->channels};
+    if (info[1] < 1 || info[1] > 2 || (*env)->GetArrayLength(env, format) < 2) {
+        libvgmstream_free(v);
+        return 0;
+    }
+    (*env)->SetIntArrayRegion(env, format, 0, 2, info);
+    return (jlong)(intptr_t)v;
+}
+
+JNIEXPORT jint JNICALL Java_org_dotabyss_player_Soundtrack_read(JNIEnv* env, jclass cls, jlong handle, jbyteArray chunk) {
+    libvgmstream_t* v = (libvgmstream_t*)(intptr_t)handle;
+    if (!v || v->decoder->done) return 0;
+    int size = (*env)->GetArrayLength(env, chunk);
+    jbyte* data = (*env)->GetByteArrayElements(env, chunk, NULL);
+    if (!data) return 0;
+    int rc = libvgmstream_fill(v, data, size / (2 * v->format->channels));
+    (*env)->ReleaseByteArrayElements(env, chunk, data, 0);
+    return rc < 0 ? 0 : v->decoder->buf_bytes;
+}
+
+JNIEXPORT void JNICALL Java_org_dotabyss_player_Soundtrack_release(JNIEnv* env, jclass cls, jlong handle) {
+    libvgmstream_free((libvgmstream_t*)(intptr_t)handle);
 }

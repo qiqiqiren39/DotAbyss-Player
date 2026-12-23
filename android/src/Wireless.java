@@ -98,11 +98,12 @@ final class Wireless extends AbsAdbConnectionManager implements CacheAccess {
     public Set<String> hashes(String i)throws IOException{
         String base=root(i)+"UnityCache/Shared/";
         Map<String,String> all=new HashMap<>();
-        for(String path:lines("find "+base+" -type f -name __data 2>/dev/null").split("\n")){
+        for(String path:lines("find "+base+" -type f \\( -name __data -o -name 'bgm*.awb_*' \\) 2>/dev/null").split("\n")){
             if(!path.startsWith(base))continue;
             String[] parts=path.substring(base.length()).split("/");
             if(parts.length==3 && DIRECTORY.matcher(parts[0]).matches() &&
-                HASH.matcher(parts[1]).matches() && parts[2].equals("__data"))all.put(parts[1],path);
+                HASH.matcher(parts[1]).matches() &&
+                (parts[2].equals("__data") || parts[2].matches("bgm[0-9]+\\.awb_"+parts[1])))all.put(parts[1],path);
         }
         files.put(i,all);
         return all.keySet();

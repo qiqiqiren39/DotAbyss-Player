@@ -10,6 +10,9 @@ import java.util.regex.*;
 
 final class Importer {
     static final Pattern NAME=Pattern.compile("hmr_(\\d{10,11})(?!\\d)[\\w.-]*?_([a-f0-9]{32})\\.bundle");
+    private static final Pattern SHARED=Pattern.compile(
+        "(?:_novel_(?:se_)?((?:abg[a-z0-9_]+\\.png|se[0-9]+\\.acb))|(bgm[0-9]+\\.awb|charastand[0-9]{7,9}[gx]?\\.prefab))_([a-f0-9]{32})");
+    private final Map<String,Map<String,String>> extras=new HashMap<>();
     private final CacheAccess source;
     Importer(CacheAccess source){this.source=source;}
     static class Scene {
@@ -24,6 +27,7 @@ final class Importer {
             c >= '0' && c <= '9' || c == '_' || c == '.' || c == '-';
     }
     List<Scene> scan() throws IOException {
+        extras.clear();
         Map<String,Scene> found=new TreeMap<>();
         for(String i:source.sources()) {
             byte[] bytes=source.catalog(i);
@@ -55,6 +59,15 @@ final class Importer {
                 if(!scenes.containsKey(id))scenes.put(id,new Scene(id,i));
                 scenes.get(id).parts.put(key,hash);
             }
+            if(hashes!=null){
+                Map<String,String> shared=new HashMap<>();
+                Matcher match=SHARED.matcher(catalog);
+                while(match.find())if(hashes.contains(match.group(3))){
+                    String file=match.group(1)!=null?match.group(1):match.group(2);
+                    shared.put(file.substring(0,file.indexOf('.')),match.group(3));
+                }
+                extras.put(i,shared);
+            }
             for(Scene s:scenes.values())if(s.parts.containsKey("script"))found.put(i+":"+s.id,s);
         }
         List<Scene> list=new ArrayList<>(found.values());
@@ -80,9 +93,55 @@ final class Importer {
         if(entries!=null)for(File f:entries)Files.delete(f.toPath());
         Files.deleteIfExists(folder.toPath());
     }
+    private int optional(Scene scene,File dir,File script)throws IOException{
+        Map<String,String> shared=extras.get(scene.source);
+        if(shared==null)return 0;
+        int imported=0;
+        Set<String> requested=new LinkedHashSet<>();
+        for(String row:Files.readAllLines(script.toPath())){
+            String[] fields=row.trim().split(",",4);
+            if(fields.length>=3 && fields[0].equalsIgnoreCase("charaload"))
+                requested.add("charastand"+fields[2].toLowerCase(Locale.ROOT));
+            if(fields.length>=2 && fields[0].equalsIgnoreCase("bg"))requested.add(fields[1]);
+            if(fields.length>=3 && fields[0].toLowerCase(Locale.ROOT).matches("bgmplay|(?:async)?seplay"))
+                requested.add(fields[2]);
+        }
+        for(String key:requested){
+            String hash=shared.get(key);
+            if(hash==null || dir.getUsableSpace()<(256L<<20))continue;
+            try{
+                byte[] bundle=source.bundle(scene.source,hash);
+                if(key.startsWith("charastand")){
+                    Files.write(new File(dir,key+".bundle").toPath(),bundle);
+                }else if(key.startsWith("bgm")){
+                    if(bundle.length>16 && ByteBuffer.wrap(bundle).getInt()==0x41465332)
+                        Files.write(new File(dir,key+".awb").toPath(),bundle);
+                }else UnityBundle.unpack(bundle,(type,b)->{
+                    if(type==114 && key.startsWith("se")){
+                        int pos=find(b,"@UTF");
+                        if(pos>=4)save(dir,key+".acb",b,pos,8+b.order(ByteOrder.BIG_ENDIAN).getInt(pos+4));
+                    }else if(key.startsWith("abg")){
+                        if(type==28)save(dir,key+".tex",b,0,b.limit());
+                        if(type==-1)save(dir,key+".resS",b,0,b.limit());
+                    }
+                });
+                String suffix=key.startsWith("charastand")?".bundle":key.startsWith("bgm")?".awb":
+                    key.startsWith("se")?".acb":".tex";
+                if(new File(dir,key+suffix).length()>0)imported++;
+            }catch(IOException|RuntimeException e){
+                for(String suffix:new String[]{".bundle",".awb",".acb",".tex",".resS"})
+                    Files.deleteIfExists(new File(dir,key+suffix).toPath());
+            }
+        }
+        return imported;
+    }
+
     String extract(Scene s,File home) throws IOException {
         File dir=new File(home,"pending"),current=new File(home,"current"),old=new File(home,"previous");
         clean(dir);
+        File replaced=new File(home,"replaced");
+        if(!current.exists() && replaced.exists())Files.move(replaced.toPath(),current.toPath());
+        else clean(replaced);
         if(!current.exists() && old.exists())Files.move(old.toPath(),current.toPath());
         if(home.getUsableSpace()<512L<<20)throw new IOException("空间不足，至少预留 512 MiB");
         if(!dir.mkdir())throw new IOException("无法创建临时目录");
@@ -111,8 +170,13 @@ final class Importer {
             UnityBundle.check(script.length()>0);
             if(s.live())UnityBundle.check(new File(dir,"model.moc3").length()>0 && new File(dir,"prefab.resS").length()>0);
             for(String k:new String[]{"voice","bgv"})if(s.parts.containsKey(k))UnityBundle.check(new File(dir,k+".acb").length()>0);
-            String summary=s.id+" · "+s.parts.size()+" 包 · "+clips[0]+" 段内嵌动作 · "+textures[0]+" 张纹理 · "+script.length()+" 字节脚本";
+            int shared=optional(s,dir,script);
+            String summary=s.id+" · "+s.parts.size()+" 个剧情包 · "+shared+" 个公共资源"
+                +(s.live()?" · "+clips[0]+" 段内嵌动作 · "+textures[0]+" 张纹理":"");
             Files.write(new File(dir,"info.txt").toPath(),summary.getBytes(StandardCharsets.UTF_8));
+            File info=new File(current,"info.txt");
+            boolean refresh=info.isFile() && new String(Files.readAllBytes(info.toPath()),StandardCharsets.UTF_8).startsWith(s.id+" ");
+            if(refresh)old=new File(home,"replaced");
             clean(old);
             if(current.exists())Files.move(current.toPath(),old.toPath());
             try{Files.move(dir.toPath(),current.toPath());}
