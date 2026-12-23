@@ -8,9 +8,13 @@ import java.util.*;
 /** Unity SpriteAtlas and RectTransform coordinates use a bottom-left origin. */
 final class Portrait {
     static final class Layout {
-        final float x,y,w,h,sx,sy;
+        final float x,y,w,h,sx,sy,px,py,angle;
+        final long parent;
         Layout(ByteBuffer b){
             int p=b.limit()-24;
+            parent=b.getLong(p-24);
+            px=b.getFloat(p+16);py=b.getFloat(p+20);
+            angle=(float)Math.toDegrees(2*Math.atan2(b.getFloat(20),b.getFloat(24)));
             x=b.getFloat(p);y=b.getFloat(p+4);
             w=b.getFloat(p+8);h=b.getFloat(p+12);
             sx=b.getFloat(40);sy=b.getFloat(44);
@@ -34,7 +38,13 @@ final class Portrait {
             dx=Math.round(b.getFloat(p+64));dy=Math.round(b.getFloat(p+68));
         }
     }
-    Layout body,face,front;
+    static final class Part {
+        final Sprite sprite;
+        final List<Layout> path=new ArrayList<>();
+        Part(Sprite sprite){this.sprite=sprite;}
+    }
+    final List<Part> parts=new ArrayList<>();
+    Layout body,face,front,emotion,zoom;
     ByteBuffer stream;
     final Map<Long,ByteBuffer> textures=new HashMap<>();
     final Map<String,Sprite> sprites=new HashMap<>();
@@ -48,7 +58,10 @@ final class Portrait {
         copy.position(p);copy.limit(p+24);
         return copy.slice();
     }
-    Portrait(byte[] bundle)throws IOException{
+    Portrait(byte[] bundle,boolean effect)throws IOException{
+        Map<Long,Layout> transforms=new HashMap<>();
+        Map<Long,Long> images=new LinkedHashMap<>();
+        Map<Long,Sprite> byId=new HashMap<>();
         Map<Long,String> objects=new HashMap<>();
         Map<Long,Layout> layouts=new HashMap<>();
         Map<ByteBuffer,String> names=new HashMap<>();
@@ -60,10 +73,22 @@ final class Portrait {
                 case 1:
                     b.position(8+12*b.getInt());
                     objects.put(id,name(b));break;
-                case 224:layouts.put(b.getLong(4),new Layout(b));break;
+                case 224:
+                    Layout layout=new Layout(b);
+                    layouts.put(b.getLong(4),layout);
+                    if(effect)transforms.put(id,layout);
+                    break;
+                case 114:
+                    // UI Image: GameObject and Sprite PPtrs.
+                    if(effect && b.limit()>=100)images.put(b.getLong(4),b.getLong(92));
+                    break;
                 case 213:
                     String label=name(b).toLowerCase(Locale.ROOT);
-                    if(b.getInt(b.position()+84)==0)sprites.put(label,new Sprite(b));
+                    if(b.getInt(b.position()+84)==0){
+                        Sprite sprite=new Sprite(b);
+                        sprites.put(label,sprite);
+                        if(effect)byId.put(id,sprite);
+                    }
                     names.put(key(b,b.position()+60),label);break;
                 case 687078895:
                     name(b);
@@ -81,7 +106,27 @@ final class Portrait {
                     }
             }
         });
+        if(effect){
+            for(Map.Entry<Long,Long> image:images.entrySet()){
+                Sprite sprite=byId.get(image.getValue());
+                if(sprite==null || !textures.containsKey(sprite.texture))continue;
+                Part part=new Part(sprite);
+                Layout node=layouts.get(image.getKey());
+                while(node!=null){
+                    UnityBundle.check(part.path.size()<16);
+                    part.path.add(node);
+                    node=transforms.get(node.parent);
+                }
+                Collections.reverse(part.path);
+                if(!part.path.isEmpty())parts.add(part);
+            }
+            parts.sort(Comparator.comparingInt(part->part.path.size()));
+            UnityBundle.check(!parts.isEmpty() && stream!=null);
+            return;
+        }
         for(Long id:layouts.keySet()){
+            if("EmotionPos".equals(objects.get(id)))emotion=layouts.get(id);
+            if("StandZoomPos".equals(objects.get(id)))zoom=layouts.get(id);
             if("Body".equals(objects.get(id)))body=layouts.get(id);
             if("FrontContent".equals(objects.get(id)))front=layouts.get(id);
             if("FaceContent".equals(objects.get(id)))face=layouts.get(id);

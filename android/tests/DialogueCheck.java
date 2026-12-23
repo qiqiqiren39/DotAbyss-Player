@@ -39,5 +39,15 @@ public final class DialogueCheck {
             Dialogue.Tween.value(halfway.horizontal,halfway.x,500)!=0 ||
             last.horizontal!=null || last.end()!=1200 || !halfway.pose.equals("pose01") ||
             !last.pose.equals("pose02"))throw new AssertionError("Movement through waits and pose changes");
+        lines=Dialogue.parse("charaload,a,300301000\nmessage,,One\n"
+            +"asynccharaemo,a,Heart,CONT,0.2\nwait,0.5\nmessage,,Two\nmessage,,Three\n"
+            +"charaemo,a,Unknown\nmessage,,Four");
+        Dialogue.Tween cue=lines.get(1).before.get(0).pose.scene.actors.get("a").emotion;
+        Dialogue.Actor resumed=lines.get(1).pose.scene.actors.get("a");
+        if(!cue.kind.equals("heart") || cue.start!=200 || cue.end()!=1800 ||
+            resumed.emotion.start!=-300 || resumed.end()!=1300 ||
+            lines.get(2).pose.scene.actors.get("a").emotion!=null ||
+            lines.get(3).pose.scene.actors.get("a").emotion!=null)
+            throw new AssertionError("Delayed emotion should cross waits and expire after dialogue");
     }
 }

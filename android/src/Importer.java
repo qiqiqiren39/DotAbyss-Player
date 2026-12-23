@@ -11,7 +11,7 @@ import java.util.regex.*;
 final class Importer {
     static final Pattern NAME=Pattern.compile("hmr_(\\d{10,11})(?!\\d)[\\w.-]*?_([a-f0-9]{32})\\.bundle");
     private static final Pattern SHARED=Pattern.compile(
-        "(?:_novel_(?:se_)?((?:abg[a-z0-9_]+\\.png|se[0-9]+\\.acb))|(bgm[0-9]+\\.awb|charastand[0-9]{7,9}[gx]?\\.prefab))_([a-f0-9]{32})");
+        "(?:_novel_(?:se_)?((?:abg[a-z0-9_]+\\.png|se[0-9]+\\.acb))|(bgm[0-9]+\\.awb|charastand(?:[0-9]{7,9}[gx]?|_prefabs_emo_[a-z]+)\\.prefab))_([a-f0-9]{32})");
     private final Map<String,Map<String,String>> extras=new HashMap<>();
     private final CacheAccess source;
     Importer(CacheAccess source){this.source=source;}
@@ -102,6 +102,8 @@ final class Importer {
             String[] fields=row.trim().split(",",4);
             if(fields.length>=3 && fields[0].equalsIgnoreCase("charaload"))
                 requested.add("charastand"+fields[2].toLowerCase(Locale.ROOT));
+            if(fields.length>=3 && fields[0].toLowerCase(Locale.ROOT).matches("(?:async)?charaemo"))
+                requested.add("charastand_prefabs_emo_"+fields[2].toLowerCase(Locale.ROOT));
             if(fields.length>=2 && fields[0].equalsIgnoreCase("bg"))requested.add(fields[1]);
             if(fields.length>=3 && fields[0].toLowerCase(Locale.ROOT).matches("bgmplay|(?:async)?seplay"))
                 requested.add(fields[2]);

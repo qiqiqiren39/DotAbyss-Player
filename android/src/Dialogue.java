@@ -54,10 +54,10 @@ final class Dialogue {
         String face="normal";
         boolean closed;
         String pose="";
-        Tween horizontal,vertical,zoom,fade,reaction;
+        Tween horizontal,vertical,zoom,fade,reaction,emotion;
         int end(){
             int end=0;
-            for(Tween tween:new Tween[]{horizontal,vertical,zoom,fade,reaction})
+            for(Tween tween:new Tween[]{horizontal,vertical,zoom,fade,reaction,emotion})
                 if(tween!=null)end=Math.max(end,tween.end());
             return end;
         }
@@ -67,18 +67,41 @@ final class Dialogue {
             if(zoom!=null)zoom=zoom.after(ms);
             if(fade!=null)fade=fade.after(ms);
             if(reaction!=null)reaction=reaction.after(ms);
+            if(emotion!=null)emotion=emotion.after(ms);
+        }
+        // Clip lengths in milliseconds from the desktop emotion metadata.
+        static int emotionDuration(String kind){
+            switch(kind){
+                case "elated":return 1333;
+                case "panic":return 1383;
+                case "bepeevish":return 1433;
+                case "sweat":return 1517;
+                case "anger":case "exclamation":case "exclaques":case "flash":
+                case "heart":case "imagination":case "laugh":case "question":
+                case "sleepy":return 1600;
+                case "trouble":return 1683;
+                case "dull":case "flower":case "shock":case "speak":
+                case "spirits":return 2017;
+                case "shy":case "silence":return 2183;
+                case "twinkle":return 2433;
+                default:return 0;
+            }
         }
         float x,y,alpha,scale=1;
         Actor(String id){this.id=id;}
         Actor(Actor a){
             id=a.id;face=a.face;closed=a.closed;
             horizontal=a.horizontal;vertical=a.vertical;zoom=a.zoom;fade=a.fade;
-            reaction=a.reaction;pose=a.pose;
+            reaction=a.reaction;emotion=a.emotion;pose=a.pose;
             x=a.x;y=a.y;alpha=a.alpha;scale=a.scale;
         }
         void update(String cmd,String[] a){
             String arg=a.length>2?a[2].toLowerCase(Locale.ROOT):"";
             switch(cmd){
+                case "charaemo":
+                    int length=emotionDuration(arg);
+                    emotion=length==0?null:new Tween(0,Math.min(60000,millis(a,4)),length,arg);
+                    break;
                 case "charapose":
                     pose=arg.equals("1")?"pose01":arg.equals("2")?"pose02":"";
                     break;
