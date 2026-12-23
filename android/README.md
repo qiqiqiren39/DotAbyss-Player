@@ -1,4 +1,4 @@
-# Android 端播放验证版 0.10.0
+# Android 端播放验证版 0.11.0
 
 运行环境：Android 11 以上 ARM64。无线调试使用 Android 系统配对，连接固定到本机回环地址。不再安装或调用 Shizuku。Android 10 没有此配对入口。
 
@@ -6,7 +6,7 @@
 2. 在开发者选项中开启无线调试，点「使用配对码配对设备」。保留系统弹窗，下拉通知栏，点「输入配对码」回复六位数字。无需分屏或填写端口。
 3. 点成功通知返回播放器，自动连接并扫描。以后开启无线调试后点「连接本机并扫描游戏缓存」即可。配对密钥保存在 Android Keystore。撤销授权或卸载后需重新配对。
 4. 仅通过系统 NSD 解析本机公布的配对与连接服务。配对发现等待两分钟；没看到横幅时可下拉通知栏。超时后从播放器重新开始。
-5. 从当前用户的已安装应用中查找 /sdcard/Android/data/<包名>/files/ 下同时存在 com.unity.addressables 和 UnityCache/Shared 的目录。按最新数字命名的 .bin 索引匹配 hmr_ 剧情包及已缓存的 __data，不依赖特定包名。按包名切换来源，优先恢复上次选择的来源，找不到时显示脚本最多的版本，不跨版本拼包。支持按完整或部分剧情编号搜索，点编号后可清除搜索；可勾选「仅 Live2D」。切换来源保留本次筛选。点击单条剧情，在应用私有目录解包。Live2D 标记仅表示模型与 prefab 存在。完成后可关闭无线调试；可从系统已配对设备中移除 DotAbyss。
+5. 从当前用户的已安装应用中查找 /sdcard/Android/data/<包名>/files/ 下同时存在 com.unity.addressables 和 UnityCache/Shared 的目录。按最新数字命名的 .bin 索引匹配 hmr_ 剧情包及已缓存的 __data，不依赖特定包名。按包名切换来源，优先恢复上次选择的来源，找不到时显示脚本最多的版本，不跨版本拼包。按编号前六位归类角色、前十位分章，支持按中日文角色名、别名或部分编号搜索，点搜索词后可清除搜索；可勾选「仅 Live2D」。切换来源保留本次筛选。缩略图按需从本机缓存读取，仅在内存保留最近 24 张。点击章节内的分段按钮，在应用私有目录解包。Live2D 标记仅表示模型与 prefab 存在。完成后可关闭无线调试；可从系统已配对设备中移除 DotAbyss。
 
 6. 导入后进入横屏全屏播放页，支持左右横握，长对白可上下滑动，点画面或下句推进，上句回退，拖动进度条跳转。首次静音，点静音开启语音。长按模型画面隐藏对白和控件，轻点恢复。自动播放按字数留出阅读时间，有声时至少等到本句语音时长结束后再推进。返回首页可直接打开最近两次导入，进度按剧情编号保存。
 
@@ -18,7 +18,7 @@
 
 ## 开发
 
-使用 Android SDK 37、Build Tools 36.0.0、NDK 28.2.13676358、CMake 3.22.1、JDK 17、PowerShell 7.4+。按根目录 BUILD.md 准备 vendor 的三个 JS 文件（也可用 -Vendor 传入目录绝对路径）。运行 ./android/build.ps1，可通过 -Sdk 指定 SDK。out 目录不入库，保留本机测试密钥供覆盖安装，不能用作发布签名。仅保留当前及一个旧 APK。
+使用 Android SDK 37、Build Tools 36.0.0、NDK 28.2.13676358、CMake 3.22.1、JDK 17、PowerShell 7.4+。按根目录 BUILD.md 准备 vendor 的三个 JS 文件（也可用 -Vendor 传入目录绝对路径）。若 vendor 的同级目录有 PC 播放器的 library.json，构建时仅提取 characterNames 名称索引；缺失时显示角色编号。运行 ./android/build.ps1，可通过 -Sdk 指定 SDK。out 目录不入库，保留本机测试密钥供覆盖安装，不能用作发布签名。仅保留当前及一个旧 APK。
 
 构建脚本固定依赖 URL 和 SHA-256：libadb-android 3.1.1、spake2-android 2.2.1、Conscrypt Android 2.5.3、Bouncy Castle 1.81。第三方源代码与许可见 https://github.com/MuntashirAkon/libadb-android 、https://github.com/MuntashirAkon/spake2-java 、https://github.com/google/conscrypt 和 https://github.com/bcgit/bc-java 。
 

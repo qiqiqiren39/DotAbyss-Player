@@ -15,6 +15,7 @@ public final class Main extends Activity {
     final ExecutorService worker=Executors.newSingleThreadExecutor();
     TextView status;
     ListView rows;
+    private Chapters chapters;
     private LinearLayout filters;
     private Button search;
     private CheckBox onlyLive;
@@ -161,7 +162,7 @@ public final class Main extends Activity {
         filters.setVisibility(View.GONE);
         filters.setGravity(Gravity.CENTER_VERTICAL);
         search=new Button(this);
-        search.setText("搜索剧情编号");
+        search.setText("搜索角色或编号");
         search.setOnClickListener(v->editQuery());
         filters.addView(search,new LinearLayout.LayoutParams(0,-2,1));
         onlyLive=new CheckBox(this);
@@ -169,6 +170,7 @@ public final class Main extends Activity {
         onlyLive.setOnCheckedChangeListener((v,checked)->filterScenes());
         filters.addView(onlyLive);
         root.addView(filters);
+        chapters=new Chapters(this);
         rows=new ListView(this);
         root.addView(rows,new LinearLayout.LayoutParams(-1,0,1));
         setContentView(root);
@@ -185,7 +187,7 @@ public final class Main extends Activity {
         else status.setText("点首次配对 → 无线调试 → 使用配对码配对设备。下拉通知栏输入六位码即可。");
     }
     void load(int n){
-        busy("正在连接本机并匹配剧情…");rows.setAdapter(null);
+        busy("正在连接本机并匹配剧情…");chapters.clear();
         sources.setVisibility(View.GONE);
         sources.setOnItemSelectedListener(null);
         sources.setAdapter(null);
@@ -227,8 +229,8 @@ public final class Main extends Activity {
             }
         });
         int selected=Math.max(0,names.indexOf(prefs.getString("lastSource","")));
-        rows.setOnItemClickListener((parent,v,index,id)->
-            importScene(importer,(Importer.Scene)parent.getItemAtPosition(index)));
+        chapters.select=s->importScene(importer,s);
+        rows.setAdapter(chapters);
         sources.setAdapter(adapter);
         sources.setSelection(selected);
         sources.setVisibility(View.VISIBLE);
@@ -237,13 +239,13 @@ public final class Main extends Activity {
     }
     private void editQuery(){
         EditText input=new EditText(this);
-        input.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
-        input.setHint("输入全部或部分编号");
+        input.setInputType(android.text.InputType.TYPE_CLASS_TEXT);
+        input.setHint("中文名、日文名或编号");
         input.setText(query);
         input.selectAll();
         AlertDialog dialog=new AlertDialog.Builder(this)
-            .setTitle("搜索剧情编号").setView(input)
-            .setPositiveButton("搜索",(d,w)->{query=input.getText().toString();filterScenes();})
+            .setTitle("搜索角色或编号").setView(input)
+            .setPositiveButton("搜索",(d,w)->{query=input.getText().toString().trim();filterScenes();})
             .setNeutralButton("清除",(d,w)->{query="";filterScenes();})
             .setNegativeButton("取消",null).create();
         input.setOnEditorActionListener((v,action,event)->{
@@ -255,25 +257,19 @@ public final class Main extends Activity {
         input.requestFocus();
     }
     private void filterScenes(){
-        search.setText(query.isEmpty()?"搜索剧情编号":query);
+        search.setText(query.isEmpty()?"搜索角色或编号":query);
         List<Importer.Scene> matches=new ArrayList<>();
         int live=0;
         for(Importer.Scene scene:currentScenes){
             if(onlyLive.isChecked()&&!scene.live())continue;
-            if(!scene.id.contains(query))continue;
+            if(!chapters.matches(scene,query))continue;
             matches.add(scene);
             if(scene.live())live++;
         }
         status.setText(matches.isEmpty()?"没有匹配的剧情，请调整筛选条件":
             "显示 "+matches.size()+" / "+currentScenes.size()+" 条剧情，含 "+live+" 组模型");
-        rows.setAdapter(new ArrayAdapter<Importer.Scene>(this,android.R.layout.simple_list_item_1,matches){
-            @Override public View getView(int position,View recycled,ViewGroup parent){
-                TextView row=(TextView)super.getView(position,recycled,parent);
-                Importer.Scene s=getItem(position);
-                row.setText(s.id+"   "+(s.live()?"Live2D":"脚本")+" · "+s.parts.size()+" 包");
-                return row;
-            }
-        });
+        chapters.update(currentScenes,matches);
+        rows.setSelection(0);
     }
     private void importScene(Importer importer,Importer.Scene s){
         if(!scan.isEnabled())return;
@@ -292,6 +288,7 @@ public final class Main extends Activity {
         });
     }
     public void onDestroy(){
+        chapters.clear();
         if(discovery!=null)discovery.close();
         worker.execute(()->{try{if(adb!=null)adb.close();}catch(Exception ignored){}});
         worker.shutdown();super.onDestroy();

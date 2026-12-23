@@ -25,6 +25,11 @@ try {
     }
     Move-Item out/tmp/jni out/tmp/lib
     Copy-Item -Recurse web out/tmp/assets
+    $library=Join-Path (Split-Path -Parent (Resolve-Path $Vendor).Path) 'library.json'
+    if(Test-Path $library){
+        $names=(Get-Content -Raw -Encoding utf8 $library | ConvertFrom-Json -AsHashtable).characterNames
+        if($names){$names | ConvertTo-Json -Depth 5 -Compress | Set-Content -Encoding utf8NoBOM out/tmp/assets/characters.json}
+    }
     foreach($js in 'pixi.min.js','live2dcubismcore.min.js','cubism4.min.js'){
         Copy-Item "$Vendor/$js" out/tmp/assets/
     }

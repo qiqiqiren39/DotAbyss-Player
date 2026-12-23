@@ -105,7 +105,9 @@ final class Media {
         final int width,height,block,offset;
         final String name;
         Texture(File file)throws IOException{
-            ByteBuffer b=ByteBuffer.wrap(Files.readAllBytes(file.toPath())).order(ByteOrder.LITTLE_ENDIAN);
+            this(ByteBuffer.wrap(Files.readAllBytes(file.toPath())).order(ByteOrder.LITTLE_ENDIAN));
+        }
+        Texture(ByteBuffer b)throws IOException{
             name=new String(UnityBundle.field(b),java.nio.charset.StandardCharsets.UTF_8);
             UnityBundle.align(b,4);
             int p=b.position();
@@ -115,15 +117,19 @@ final class Media {
             block=new int[]{4,5,6,8,10,12}[fmt-48];
             offset=Math.toIntExact(b.getLong(p+92));
         }
+        Bitmap decode(byte[] raw)throws IOException{
+            int[] pixels=astc(raw,width,height,block);
+            UnityBundle.check(pixels!=null);
+            return Bitmap.createBitmap(pixels,(height-1)*width,-width,width,height,Bitmap.Config.ARGB_8888);
+        }
+        int size(){return ((width+block-1)/block)*((height+block-1)/block)*16;}
         synchronized byte[] png(File home)throws IOException{
-            int size=((width+block-1)/block)*((height+block-1)/block)*16;
+            int size=size();
             byte[] raw=new byte[size];
             try(RandomAccessFile f=new RandomAccessFile(new File(home,"prefab.resS"),"r")){
                 f.seek(offset);f.readFully(raw);
             }
-            int[] pixels=astc(raw,width,height,block);
-            UnityBundle.check(pixels!=null);
-            Bitmap bitmap=Bitmap.createBitmap(pixels,(height-1)*width,-width,width,height,Bitmap.Config.ARGB_8888);
+            Bitmap bitmap=decode(raw);
             try{
                 ByteArrayOutputStream out=new ByteArrayOutputStream();
                 UnityBundle.check(bitmap.compress(Bitmap.CompressFormat.PNG,100,out));
