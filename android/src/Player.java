@@ -18,6 +18,8 @@ public final class Player extends Activity {
     private final Handler timer=new Handler(Looper.getMainLooper());
     private List<Dialogue> lines;
     private int position;
+    private int waitIndex=-1;
+    private final Runnable endWait=()->playInterval(waitIndex+1);
     private String key;
     private Stage stage;
     private WebView web;
@@ -205,11 +207,40 @@ public final class Player extends Activity {
 
     private void move(int delta){
         if(lines==null)return;
+        if(waitIndex>=0){
+            if(delta<0)show(position);
+            else if(lines.get(position+1).before.get(waitIndex).skippable)endWait.run();
+            return;
+        }
         if(position+delta>=lines.size()){pause();show(0);}
+        else if(delta==1&&!loading&&!lines.get(position+1).before.isEmpty()){
+            media.stop();
+            playInterval(0);
+        }
         else if(position+delta>=0)show(position+delta);
     }
 
+    private void playInterval(int index){
+        timer.removeCallbacksAndMessages(null);
+        List<Dialogue.Wait> waits=lines.get(position+1).before;
+        if(index>=waits.size()){show(position+1);return;}
+        waitIndex=index;
+        Dialogue.Wait wait=waits.get(index);
+        prev.setEnabled(true);
+        next.setText(wait.skippable?"跳过":"等待");
+        next.setEnabled(wait.skippable);
+        notice.setText(wait.skippable?"轻点跳过":"剧情过渡中");
+        if(ready&&!failed){
+            web.setVisibility(wait.pose.visible?View.VISIBLE:View.INVISIBLE);
+            stage.show(wait.pose);
+        }
+        Log.i("AbyssPlayer","Wait "+wait.ms+" ms before line "+(position+2));
+        timer.postDelayed(endWait,wait.ms);
+    }
+
     private void show(int i){
+        waitIndex=-1;
+        next.setEnabled(true);
         position=i;
         Dialogue line=lines.get(i);
         speaker.setVisibility(line.speaker.isEmpty()?View.GONE:View.VISIBLE);
@@ -218,29 +249,30 @@ public final class Player extends Activity {
         text.scrollTo(0,0);
         String count=(i+1)+" / "+lines.size();
         notice.setText(count+(!ready || failed?"   ·   文字模式":""));
-        if(!ready||failed||!line.visible||i+1==lines.size())panel.setVisibility(View.VISIBLE);
+        if(!ready||failed||!line.pose.visible||i+1==lines.size())panel.setVisibility(View.VISIBLE);
         progress.setProgress(i);
         prev.setEnabled(i>0);
         next.setText(i+1==lines.size()?"重读":"下句");
         getPreferences(0).edit().putInt(key,i).apply();
-        web.setVisibility(ready&&!failed&&line.visible?View.VISIBLE:View.INVISIBLE);
+        web.setVisibility(ready&&!failed&&line.pose.visible?View.VISIBLE:View.INVISIBLE);
         if(loading){
             notice.setText(count+"   ·   模型加载中");
             return;
         }
-        if(ready&&!failed)stage.show(line);
+        if(ready&&!failed)stage.show(line.pose);
         if(audible && resumed)media.play(line.voice,this,()->notice.setText(count+"   ·   该句语音不可用"));
         else media.stop();
         schedule();
     }
 
     private void schedule(){
+        if(waitIndex>=0)return;
         timer.removeCallbacksAndMessages(null);
         if(!running||loading)return;
         if(position+1==lines.size()){pause();return;}
         Dialogue line=lines.get(position);
         long reading=Math.max(3000,line.text.length()*180L);
-        if(!line.steps.isEmpty())reading=Math.max(reading,line.steps.lastKey()+500L);
+        if(!line.pose.steps.isEmpty())reading=Math.max(reading,line.pose.steps.lastKey()+500L);
         timer.postDelayed(this::advanceWhenReady,reading);
     }
 
@@ -253,6 +285,7 @@ public final class Player extends Activity {
 
     private void pause(){
         running=false;auto.setText("自动");
+        if(waitIndex>=0)show(position);
         timer.removeCallbacksAndMessages(null);
     }
 

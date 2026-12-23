@@ -77,7 +77,7 @@ final class Stage extends WebViewClient {
         setFrameMode(frameMode);
     }
 
-    void show(Dialogue line){
+    void show(Dialogue.Pose line){
         JSONArray steps=new JSONArray();
         line.steps.forEach((ms,pose)->steps.put(new JSONArray().put(ms.intValue()).put(new JSONArray(pose))));
         view.evaluateJavascript("window.pose="+new JSONArray(line.motions)+
