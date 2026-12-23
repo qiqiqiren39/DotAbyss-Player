@@ -15,6 +15,11 @@ public final class Main extends Activity {
     final ExecutorService worker=Executors.newSingleThreadExecutor();
     TextView status;
     ListView rows;
+    private LinearLayout filters;
+    private Button search;
+    private CheckBox onlyLive;
+    private String query="";
+    private List<Importer.Scene> currentScenes=Collections.emptyList();
     Spinner sources;
     Button scan;
     Wireless adb;
@@ -117,7 +122,7 @@ public final class Main extends Activity {
         android.util.Log.w("AbyssImport",reason+" "+Arrays.toString(e.getStackTrace()));
         message(msg+"（"+reason+"）");
     }
-    void busy(String msg){sources.setEnabled(false);scan.setEnabled(false);pair.setEnabled(false);status.setText(msg);}
+    void busy(String msg){search.setEnabled(false);onlyLive.setEnabled(false);sources.setEnabled(false);scan.setEnabled(false);pair.setEnabled(false);status.setText(msg);}
     int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
     TextView label(String s,int size){
         TextView t=new TextView(this);t.setText(s);t.setTextSize(size);
@@ -125,7 +130,7 @@ public final class Main extends Activity {
     }
     void message(String text){
         android.util.Log.i("AbyssImport",text);
-        runOnUiThread(()->{status.setText(text);sources.setEnabled(true);scan.setEnabled(true);pair.setEnabled(true);});
+        runOnUiThread(()->{status.setText(text);search.setEnabled(true);onlyLive.setEnabled(true);sources.setEnabled(true);scan.setEnabled(true);pair.setEnabled(true);});
     }
     public void onCreate(Bundle b){
         super.onCreate(b);
@@ -152,6 +157,18 @@ public final class Main extends Activity {
         sources=new Spinner(this);
         sources.setVisibility(View.GONE);
         root.addView(sources,new LinearLayout.LayoutParams(-1,dp(48)));
+        filters=new LinearLayout(this);
+        filters.setVisibility(View.GONE);
+        filters.setGravity(Gravity.CENTER_VERTICAL);
+        search=new Button(this);
+        search.setText("搜索剧情编号");
+        search.setOnClickListener(v->editQuery());
+        filters.addView(search,new LinearLayout.LayoutParams(0,-2,1));
+        onlyLive=new CheckBox(this);
+        onlyLive.setText("仅 Live2D");
+        onlyLive.setOnCheckedChangeListener((v,checked)->filterScenes());
+        filters.addView(onlyLive);
+        root.addView(filters);
         rows=new ListView(this);
         root.addView(rows,new LinearLayout.LayoutParams(-1,0,1));
         setContentView(root);
@@ -170,7 +187,10 @@ public final class Main extends Activity {
     void load(int n){
         busy("正在连接本机并匹配剧情…");rows.setAdapter(null);
         sources.setVisibility(View.GONE);
+        sources.setOnItemSelectedListener(null);
         sources.setAdapter(null);
+        filters.setVisibility(View.GONE);
+        currentScenes=Collections.emptyList();
         worker.execute(()->{
             try{
                 if(adb==null)adb=new Wireless();
@@ -200,22 +220,60 @@ public final class Main extends Activity {
         sources.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){
             public void onNothingSelected(AdapterView<?> parent){}
             public void onItemSelected(AdapterView<?> parent,View v,int index,long id){
-                showScenes(importer,groups.get(names.get(index)));
+                String name=names.get(index);
+                prefs.edit().putString("lastSource",name).apply();
+                currentScenes=groups.get(name);
+                filterScenes();
             }
         });
+        int selected=Math.max(0,names.indexOf(prefs.getString("lastSource","")));
+        rows.setOnItemClickListener((parent,v,index,id)->
+            importScene(importer,(Importer.Scene)parent.getItemAtPosition(index)));
         sources.setAdapter(adapter);
+        sources.setSelection(selected);
         sources.setVisibility(View.VISIBLE);
+        filters.setVisibility(View.VISIBLE);
+        message("已找到 "+names.size()+" 个来源");
     }
-    private void showScenes(Importer importer,List<Importer.Scene> scenes){
-        List<String> titles=new ArrayList<>();
+    private void editQuery(){
+        EditText input=new EditText(this);
+        input.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        input.setHint("输入全部或部分编号");
+        input.setText(query);
+        input.selectAll();
+        AlertDialog dialog=new AlertDialog.Builder(this)
+            .setTitle("搜索剧情编号").setView(input)
+            .setPositiveButton("搜索",(d,w)->{query=input.getText().toString();filterScenes();})
+            .setNeutralButton("清除",(d,w)->{query="";filterScenes();})
+            .setNegativeButton("取消",null).create();
+        input.setOnEditorActionListener((v,action,event)->{
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+            return true;
+        });
+        dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
+        dialog.show();
+        input.requestFocus();
+    }
+    private void filterScenes(){
+        search.setText(query.isEmpty()?"搜索剧情编号":query);
+        List<Importer.Scene> matches=new ArrayList<>();
         int live=0;
-        for(Importer.Scene s:scenes){
-            if(s.live())live++;
-            titles.add(s.id+"   "+(s.live()?"Live2D":"脚本")+" · "+s.parts.size()+" 包");
+        for(Importer.Scene scene:currentScenes){
+            if(onlyLive.isChecked()&&!scene.live())continue;
+            if(!scene.id.contains(query))continue;
+            matches.add(scene);
+            if(scene.live())live++;
         }
-        rows.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_list_item_1,titles));
-        rows.setOnItemClickListener((parent,v,index,id)->importScene(importer,scenes.get(index)));
-        message("当前来源 "+scenes.size()+" 条脚本，含 "+live+" 组模型");
+        status.setText(matches.isEmpty()?"没有匹配的剧情，请调整筛选条件":
+            "显示 "+matches.size()+" / "+currentScenes.size()+" 条剧情，含 "+live+" 组模型");
+        rows.setAdapter(new ArrayAdapter<Importer.Scene>(this,android.R.layout.simple_list_item_1,matches){
+            @Override public View getView(int position,View recycled,ViewGroup parent){
+                TextView row=(TextView)super.getView(position,recycled,parent);
+                Importer.Scene s=getItem(position);
+                row.setText(s.id+"   "+(s.live()?"Live2D":"脚本")+" · "+s.parts.size()+" 包");
+                return row;
+            }
+        });
     }
     private void importScene(Importer importer,Importer.Scene s){
         if(!scan.isEnabled())return;

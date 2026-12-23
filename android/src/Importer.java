@@ -46,7 +46,7 @@ final class Importer {
                 if(id.length()==10)id+="2";
                 String key=null;
                 if(name.contains(".txt_"))key="script";
-                else if(name.contains(".prefab_"))key="prefab";
+                else if(name.contains("l2d_"+id+".prefab_"))key="prefab";
                 else if(name.contains("l2d_"+id+".asset_"))key="model";
                 else if(name.contains(".acb_"))key=name.contains("_bgv.")?"bgv":"voice";
                 else if(name.contains(".png_"))key="thumb";
