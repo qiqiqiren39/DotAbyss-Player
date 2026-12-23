@@ -100,6 +100,12 @@ final class CastView extends View {
             float x=Tween.value(actor.horizontal,actor.x,t);
             float y=Tween.value(actor.vertical,actor.y,t);
             float scale=Tween.value(actor.zoom,actor.scale,t);
+            if(actor.jump!=null)y+=actor.jump.jumpOffset(t);
+            if(actor.shake!=null){
+                float factor=actor.shake.shakeFactor(t);
+                x+=actor.shake.x*factor;
+                y+=actor.shake.y*factor;
+            }
             if(actor.reaction!=null && t<actor.reaction.end()){
                 float f=actor.reaction.fraction(t);
                 float pulse=(float)Math.sin(Math.PI*f);

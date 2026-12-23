@@ -49,19 +49,61 @@ final class Dialogue {
         }
     }
 
+    // Jump and shake target a named layer, unlike CharaReaction. Their offsets
+    // are transient and must never become the actor's saved coordinates.
+    static final class Motion {
+        final float x,y;
+        final int start,period,end;
+        private Motion(float x,float y,int start,int period,int end){
+            this.x=x;this.y=y;this.start=start;this.period=period;this.end=end;
+        }
+        static Motion parse(String[] a,boolean jump){
+            int time=jump?4:5;
+            if(a.length<=time+1)return null;
+            int period=Math.min(60000,millis(a,time));
+            if(period==0)return null;
+            int count=Math.max(1,Math.min(100,(int)Actor.number(a[time+1])));
+            int delay=Math.min(60000,millis(a,jump?7:12));
+            int length=Math.min(jump?60000:1800,period*count);
+            if(!jump && a.length>8 && a[8].equalsIgnoreCase("on"))length=1800;
+            float x=jump?0:Actor.number(a[3]);
+            float y=Actor.number(a[jump?3:4]);
+            return new Motion(x,y,delay,period,delay+length);
+        }
+        Motion after(int ms){
+            return ms>=end?null:new Motion(x,y,start-ms,period,end-ms);
+        }
+        private float phase(long t){
+            if(t<start || t>=end)return 0;
+            return (t-start)%period/(float)period;
+        }
+        float jumpOffset(long t){
+            float f=phase(t);
+            float rise=1-Math.abs(2*f-1);
+            return y*rise*rise*(3-2*rise);
+        }
+        float shakeFactor(long t){
+            float f=phase(t)*3;
+            return f<1?f:f<2?3-2*f:f-3;
+        }
+    }
+
     static final class Actor {
         final String id;
         String face="normal";
         boolean closed;
         String pose="";
         Tween horizontal,vertical,zoom,fade,reaction,emotion;
+        Motion jump,shake;
         int end(){
-            int end=0;
+            int end=Math.max(jump==null?0:jump.end,shake==null?0:shake.end);
             for(Tween tween:new Tween[]{horizontal,vertical,zoom,fade,reaction,emotion})
                 if(tween!=null)end=Math.max(end,tween.end());
             return end;
         }
         void advance(int ms){
+            if(jump!=null)jump=jump.after(ms);
+            if(shake!=null)shake=shake.after(ms);
             if(horizontal!=null)horizontal=horizontal.after(ms);
             if(vertical!=null)vertical=vertical.after(ms);
             if(zoom!=null)zoom=zoom.after(ms);
@@ -92,12 +134,14 @@ final class Dialogue {
         Actor(Actor a){
             id=a.id;face=a.face;closed=a.closed;
             horizontal=a.horizontal;vertical=a.vertical;zoom=a.zoom;fade=a.fade;
+            jump=a.jump;shake=a.shake;
             reaction=a.reaction;emotion=a.emotion;pose=a.pose;
             x=a.x;y=a.y;alpha=a.alpha;scale=a.scale;
         }
         void update(String cmd,String[] a){
             String arg=a.length>2?a[2].toLowerCase(Locale.ROOT):"";
             switch(cmd){
+                case "emodelete":emotion=null;break;
                 case "charaemo":
                     int length=emotionDuration(arg);
                     emotion=length==0?null:new Tween(0,Math.min(60000,millis(a,4)),length,arg);
@@ -161,6 +205,15 @@ final class Dialogue {
         void update(String[] a){
             String command=a[0].toLowerCase(Locale.ROOT);
             String tag=a.length>1?a[1]:"";
+            if(tag.equalsIgnoreCase("chara") && a.length>2){
+                Actor target=actors.get(a[2]);
+                if(target!=null)switch(command){
+                    case "jump":case "asyncjump":target.jump=Motion.parse(a,true);return;
+                    case "shake":case "asyncshake":target.shake=Motion.parse(a,false);return;
+                    case "jumpstop":target.jump=null;return;
+                    case "shakestop":target.shake=null;return;
+                }
+            }
             if(command.equals("charaload") && a.length>2){
                 String id=a[2].toLowerCase(Locale.ROOT);
                 if(id.matches("[0-9]{7,9}[gx]?"))actors.put(tag,new Actor(id));

@@ -49,5 +49,19 @@ public final class DialogueCheck {
             lines.get(2).pose.scene.actors.get("a").emotion!=null ||
             lines.get(3).pose.scene.actors.get("a").emotion!=null)
             throw new AssertionError("Delayed emotion should cross waits and expire after dialogue");
+        lines=Dialogue.parse("charaload,a,300301000\ncharaload,b,104201000G\nmessage,,One\n"
+            +"asyncjump,CHARA,b,-30,0.4,2,off,0.1,CONT\n"
+            +"asyncshake,CHARA,a,20,10,0.3,2,on,off,0,off,CONT,0\n"
+            +"asynccharaemo,a,Shy,CONT,0\nwait,0.3\nemodelete,a,0,0\nmessage,,Two\nmessage,,Three");
+        Dialogue.Scene start=lines.get(1).before.get(0).pose.scene;
+        Dialogue.Scene mid=lines.get(1).pose.scene;
+        Dialogue.Motion shake=start.actors.get("a").shake,jump=mid.actors.get("b").jump;
+        if(start.actors.get("a").jump!=null || start.actors.get("b").shake!=null ||
+            start.actors.get("b").jump.jumpOffset(50)!=0 || mid.actors.get("a").emotion!=null ||
+            shake.shakeFactor(100)!=1 || shake.shakeFactor(200)!=-1 ||
+            mid.actors.get("a").end()!=300 || mid.actors.get("b").end()!=600 ||
+            jump.jumpOffset(0)!=-30 || jump.jumpOffset(400)!=-30 ||
+            jump.jumpOffset(Long.MAX_VALUE)!=0 || lines.get(2).pose.scene.actors.get("b").jump!=null)
+            throw new AssertionError("Targeted motion through waits and instant seeking");
     }
 }
