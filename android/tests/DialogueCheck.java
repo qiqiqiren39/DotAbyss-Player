@@ -27,5 +27,17 @@ public final class DialogueCheck {
         if(first.effects.get(0).delay!=1000 || !second.effects.isEmpty() ||
             !second.background.equals("abg12") || !second.music.cue.equals("bgm12"))
             throw new AssertionError("Persistent layers and transient cues");
+        lines=Dialogue.parse("charaload,a,300301000\nmessage,,One\ncharapose,a,1\n"
+            +"asynccharashow,a,0.5,CONT,0\ncharamove,a,Set,X,-100,0\n"
+            +"asynccharamove,a,EaseOut,X,100,1,CONT,0\nwait,0.5\nmessage,,Two\n"
+            +"charapose,a,2\nasynccharareaction,a,Nod,1,STOP,0.2\nmessage,,Three");
+        Dialogue.Actor entry=lines.get(1).before.get(0).pose.scene.actors.get("a");
+        Dialogue.Actor halfway=lines.get(1).pose.scene.actors.get("a");
+        Dialogue.Actor last=lines.get(2).pose.scene.actors.get("a");
+        if(Dialogue.Tween.value(entry.fade,entry.alpha,250)!=.5f || halfway.fade!=null ||
+            Dialogue.Tween.value(halfway.horizontal,halfway.x,0)!=-25 ||
+            Dialogue.Tween.value(halfway.horizontal,halfway.x,500)!=0 ||
+            last.horizontal!=null || last.end()!=1200 || !halfway.pose.equals("pose01") ||
+            !last.pose.equals("pose02"))throw new AssertionError("Movement through waits and pose changes");
     }
 }

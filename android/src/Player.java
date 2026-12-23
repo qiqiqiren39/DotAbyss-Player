@@ -30,11 +30,11 @@ public final class Player extends Activity {
     private File home;
     private volatile String background="";
 
-    private void present(Dialogue.Pose pose){
+    private void present(Dialogue.Pose pose,boolean animate){
         if(ready&&!failed)stage.show(pose);
         if(audible&&resumed)soundtrack.show(pose.scene);
         else soundtrack.stop();
-        cast.show(pose.scene,home,worker);
+        cast.show(pose.scene,home,worker,animate);
         String name=pose.scene.background;
         if(name.equals(background))return;
         background=name;
@@ -253,13 +253,13 @@ public final class Player extends Activity {
             media.stop();
             playInterval(0);
         }
-        else if(position+delta>=0)show(position+delta);
+        else if(position+delta>=0)show(position+delta,delta==1);
     }
 
     private void playInterval(int index){
         timer.removeCallbacksAndMessages(null);
         List<Dialogue.Wait> waits=lines.get(position+1).before;
-        if(index>=waits.size()){show(position+1);return;}
+        if(index>=waits.size()){show(position+1,true);return;}
         waitIndex=index;
         Dialogue.Wait wait=waits.get(index);
         prev.setEnabled(true);
@@ -269,12 +269,14 @@ public final class Player extends Activity {
         if(ready&&!failed){
             web.setVisibility(wait.pose.visible?View.VISIBLE:View.INVISIBLE);
         }
-        present(wait.pose);
+        present(wait.pose,true);
         Log.i("AbyssPlayer","Wait "+wait.ms+" ms before line "+(position+2));
         timer.postDelayed(endWait,wait.ms);
     }
 
-    private void show(int i){
+    private void show(int i){show(i,false);}
+
+    private void show(int i,boolean animate){
         waitIndex=-1;
         next.setEnabled(true);
         position=i;
@@ -295,7 +297,7 @@ public final class Player extends Activity {
             notice.setText(count+"   ·   模型加载中");
             return;
         }
-        present(line.pose);
+        present(line.pose,animate);
         if(audible && resumed)media.play(line.voice,this,1,()->notice.setText(count+"   ·   该句语音不可用"));
         else media.stop();
         schedule();
@@ -308,6 +310,7 @@ public final class Player extends Activity {
         if(position+1==lines.size()){pause();return;}
         Dialogue line=lines.get(position);
         long reading=Math.max(3000,line.text.length()*180L);
+        for(Dialogue.Actor actor:line.pose.scene.actors.values())reading=Math.max(reading,actor.end()+500L);
         if(!line.pose.steps.isEmpty())reading=Math.max(reading,line.pose.steps.lastKey()+500L);
         timer.postDelayed(this::advanceWhenReady,reading);
     }

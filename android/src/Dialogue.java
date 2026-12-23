@@ -19,23 +19,80 @@ final class Dialogue {
         }
     }
 
+    // An interval may end in the middle of an asynchronous movement.
+    static final class Tween {
+        final float from;
+        final int start,duration;
+        final String kind;
+        Tween(float from,int start,int duration,String kind){
+            this.from=from;this.start=start;this.duration=duration;this.kind=kind;
+        }
+        static Tween make(float from,String[] a,int index,String kind){
+            int duration=Math.min(60000,millis(a,index));
+            int delay=Math.min(60000,millis(a,index+2));
+            return duration+delay==0?null:new Tween(from,delay,duration,kind);
+        }
+        Tween after(int ms){
+            return ms>=end()?null:new Tween(from,start-ms,duration,kind);
+        }
+        int end(){return start+duration;}
+        float fraction(long t){
+            if(t>=end())return 1;
+            if(t<=start)return 0;
+            float f=(t-start)/(float)duration;
+            if(kind.startsWith("easeout"))return f*(2-f);
+            if(kind.startsWith("easein"))return f*f;
+            return f;
+        }
+        static float value(Tween tween,float target,long t){
+            return tween==null?target:tween.from+(target-tween.from)*tween.fraction(t);
+        }
+    }
+
     static final class Actor {
         final String id;
         String face="normal";
         boolean closed;
+        String pose="";
+        Tween horizontal,vertical,zoom,fade,reaction;
+        int end(){
+            int end=0;
+            for(Tween tween:new Tween[]{horizontal,vertical,zoom,fade,reaction})
+                if(tween!=null)end=Math.max(end,tween.end());
+            return end;
+        }
+        void advance(int ms){
+            if(horizontal!=null)horizontal=horizontal.after(ms);
+            if(vertical!=null)vertical=vertical.after(ms);
+            if(zoom!=null)zoom=zoom.after(ms);
+            if(fade!=null)fade=fade.after(ms);
+            if(reaction!=null)reaction=reaction.after(ms);
+        }
         float x,y,alpha,scale=1;
         Actor(String id){this.id=id;}
         Actor(Actor a){
             id=a.id;face=a.face;closed=a.closed;
+            horizontal=a.horizontal;vertical=a.vertical;zoom=a.zoom;fade=a.fade;
+            reaction=a.reaction;pose=a.pose;
             x=a.x;y=a.y;alpha=a.alpha;scale=a.scale;
         }
         void update(String cmd,String[] a){
             String arg=a.length>2?a[2].toLowerCase(Locale.ROOT):"";
             switch(cmd){
-                case "charashow":alpha=1;break;
-                case "charahide":alpha=0;break;
-                case "charashowalpha":alpha=Math.max(0,Math.min(1,number(arg)));break;
-                case "charascale":scale=Math.max(.05f,Math.min(5,number(arg)));break;
+                case "charapose":
+                    pose=arg.equals("1")?"pose01":arg.equals("2")?"pose02":"";
+                    break;
+                case "charareaction":reaction=Tween.make(0,a,3,arg);break;
+                case "charashow":case "charahide":
+                    fade=Tween.make(alpha,a,2,"linear");
+                    alpha=cmd.equals("charashow")?1:0;
+                    break;
+                case "charashowalpha":
+                    fade=Tween.make(alpha,a,3,"linear");
+                    alpha=Math.max(0,Math.min(1,number(arg)));break;
+                case "charascale":
+                    zoom=Tween.make(scale,a,3,"linear");
+                    scale=Math.max(.05f,Math.min(5,number(arg)));break;
                 case "charaface":
                     if(arg.equals("eyeclose"))closed=true;
                     else if(arg.equals("eyeopen"))closed=false;
@@ -46,12 +103,15 @@ final class Dialogue {
                     float v=number(a[4]);
                     boolean relative=!arg.equals("set")&&!arg.endsWith("target");
                     switch(a[3].toLowerCase(Locale.ROOT)){
-                        case "y":case "charaheight":y=(relative?y:0)+v;return;
+                        case "y":case "charaheight":
+                            vertical=arg.equals("set")?null:Tween.make(y,a,5,arg);
+                            y=(relative?y:0)+v;return;
                         case "leftd":v-=200;break;
                         case "rightd":v+=200;break;
                         case "leftt":v-=300;break;
                         case "rightt":v+=300;break;
                     }
+                    horizontal=arg.equals("set")?null:Tween.make(x,a,5,arg);
                     x=(relative?x:0)+v;
             }
         }
@@ -145,6 +205,7 @@ final class Dialogue {
     private static Pose interval(Map<String,String> state,boolean visible,
             SortedMap<Integer,List<String>> pending,int duration,Scene scene){
         Pose pose=new Pose(state,visible,scene);
+        for(Actor actor:scene.actors.values())actor.advance(duration);
         SortedMap<Integer,List<String>> later=new TreeMap<>();
         for(Map.Entry<Integer,List<String>> step:pending.entrySet()){
             int ms=step.getKey();

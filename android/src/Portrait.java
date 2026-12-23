@@ -19,6 +19,14 @@ final class Portrait {
     static final class Sprite {
         final long texture;
         final int x,y,w,h,dx,dy;
+        // Untagged sprites use the texture PPtr in SpriteRenderData, not an atlas key.
+        Sprite(ByteBuffer b){
+            int p=b.position();
+            texture=b.getLong(p+104);
+            x=Math.round(b.getFloat(p));y=Math.round(b.getFloat(p+4));
+            w=Math.round(b.getFloat(p+8));h=Math.round(b.getFloat(p+12));
+            dx=dy=0;
+        }
         Sprite(ByteBuffer b,int p){
             texture=b.getLong(p+28);
             x=Math.round(b.getFloat(p+48));y=Math.round(b.getFloat(p+52));
@@ -26,8 +34,9 @@ final class Portrait {
             dx=Math.round(b.getFloat(p+64));dy=Math.round(b.getFloat(p+68));
         }
     }
-    Layout body,face;
-    ByteBuffer texture,stream;
+    Layout body,face,front;
+    ByteBuffer stream;
+    final Map<Long,ByteBuffer> textures=new HashMap<>();
     final Map<String,Sprite> sprites=new HashMap<>();
     private static String name(ByteBuffer b)throws IOException{
         String value=new String(UnityBundle.field(b),StandardCharsets.UTF_8);
@@ -42,7 +51,6 @@ final class Portrait {
     Portrait(byte[] bundle)throws IOException{
         Map<Long,String> objects=new HashMap<>();
         Map<Long,Layout> layouts=new HashMap<>();
-        Map<Long,ByteBuffer> textures=new HashMap<>();
         Map<ByteBuffer,String> names=new HashMap<>();
         Map<ByteBuffer,Sprite> entries=new HashMap<>();
         UnityBundle.unpack(bundle,(id,type,b)->{
@@ -54,8 +62,9 @@ final class Portrait {
                     objects.put(id,name(b));break;
                 case 224:layouts.put(b.getLong(4),new Layout(b));break;
                 case 213:
-                    String label=name(b);
-                    names.put(key(b,b.position()+60),label.toLowerCase(Locale.ROOT));break;
+                    String label=name(b).toLowerCase(Locale.ROOT);
+                    if(b.getInt(b.position()+84)==0)sprites.put(label,new Sprite(b));
+                    names.put(key(b,b.position()+60),label);break;
                 case 687078895:
                     name(b);
                     int n=b.getInt();
@@ -74,12 +83,12 @@ final class Portrait {
         });
         for(Long id:layouts.keySet()){
             if("Body".equals(objects.get(id)))body=layouts.get(id);
+            if("FrontContent".equals(objects.get(id)))front=layouts.get(id);
             if("FaceContent".equals(objects.get(id)))face=layouts.get(id);
         }
         names.forEach((key,label)->{if(entries.containsKey(key))sprites.put(label,entries.get(key));});
         Sprite base=sprites.get("body");
         UnityBundle.check(body!=null && base!=null && stream!=null);
-        texture=textures.get(base.texture);
-        UnityBundle.check(texture!=null);
+        UnityBundle.check(textures.containsKey(base.texture));
     }
 }
