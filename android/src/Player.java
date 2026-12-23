@@ -25,33 +25,18 @@ public final class Player extends Activity {
     private WebView web;
     private Media media;
     private Soundtrack soundtrack;
-    private ImageView backdrop;
+    private SceneView sceneView;
     private CastView cast;
     private File home;
-    private volatile String background="";
+
 
     private void present(Dialogue.Pose pose,boolean animate){
+        sceneView.show(pose.scene,home,worker,animate);
+        web.setVisibility(ready&&!failed&&pose.visible?View.VISIBLE:View.INVISIBLE);
         if(ready&&!failed)stage.show(pose);
         if(audible&&resumed)soundtrack.show(pose.scene);
         else soundtrack.stop();
         cast.show(pose.scene,home,worker,animate);
-        String name=pose.scene.background;
-        if(name.equals(background))return;
-        background=name;
-        backdrop.setImageDrawable(null);
-        if(name.isEmpty())return;
-        worker.execute(()->{
-            if(!name.equals(background))return;
-            try{
-                Media.Texture texture=new Media.Texture(new File(home,name+".tex"));
-                android.graphics.Bitmap bitmap=texture.bitmap(new File(home,name+".resS"));
-                runOnUiThread(()->{
-                    if(isDestroyed()||!name.equals(background)){bitmap.recycle();return;}
-                    backdrop.setImageBitmap(bitmap);
-                    Log.i("AbyssPlayer","Background "+texture.width+"x"+texture.height);
-                });
-            }catch(IOException|RuntimeException e){Log.w("AbyssPlayer","Background unavailable");}
-        });
     }
     private TextView speaker,text,notice;
     private Button prev,next,auto,sound,framing;
@@ -100,13 +85,13 @@ public final class Player extends Activity {
         FrameLayout frame=new FrameLayout(this);
         frame.setBackgroundColor(0xff111621);
         if(Build.VERSION.SDK_INT>=30)getWindow().setDecorFitsSystemWindows(false);
-        backdrop=new ImageView(this);
-        backdrop.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        frame.addView(backdrop);
+        sceneView=new SceneView(this);
+        frame.addView(sceneView);
         cast=new CastView(this);
-        frame.addView(cast);
+        sceneView.addView(cast);
         web=new WebView(this);
-        frame.addView(web);
+        sceneView.addView(web);
+        web.setVisibility(View.INVISIBLE);
         View advance=new View(this);
         advance.setContentDescription("继续阅读");
         advance.setOnClickListener(v->{
@@ -225,6 +210,7 @@ public final class Player extends Activity {
                     stage.setFrameMode(framingMode.mode);
                     loading=true;
                     web.postDelayed(loadTimeout,15000);
+                    web.setVisibility(View.VISIBLE);
                     stage.start();
                 }
                 Log.i("AbyssPlayer","Lines "+lines.size()+" model "+ready);
@@ -266,12 +252,9 @@ public final class Player extends Activity {
         next.setText(wait.skippable?"跳过":"等待");
         next.setEnabled(wait.skippable);
         notice.setText(wait.skippable?"轻点跳过":"剧情过渡中");
-        if(ready&&!failed){
-            web.setVisibility(wait.pose.visible?View.VISIBLE:View.INVISIBLE);
-        }
         present(wait.pose,true);
         Log.i("AbyssPlayer","Wait "+wait.ms+" ms before line "+(position+2));
-        timer.postDelayed(endWait,wait.ms);
+        sceneView.whenReady(()->timer.postDelayed(endWait,wait.ms));
     }
 
     private void show(int i){show(i,false);}
@@ -292,7 +275,6 @@ public final class Player extends Activity {
         prev.setEnabled(i>0);
         next.setText(i+1==lines.size()?"重读":"下句");
         getPreferences(0).edit().putInt(key,i).apply();
-        web.setVisibility(ready&&!failed&&line.pose.visible?View.VISIBLE:View.INVISIBLE);
         if(loading){
             notice.setText(count+"   ·   模型加载中");
             return;
@@ -310,6 +292,7 @@ public final class Player extends Activity {
         if(position+1==lines.size()){pause();return;}
         Dialogue line=lines.get(position);
         long reading=Math.max(3000,line.text.length()*180L);
+        reading=Math.max(reading,line.pose.scene.scenery.end()+500L);
         for(Dialogue.Actor actor:line.pose.scene.actors.values())reading=Math.max(reading,actor.end()+500L);
         if(!line.pose.steps.isEmpty())reading=Math.max(reading,line.pose.steps.lastKey()+500L);
         timer.postDelayed(this::advanceWhenReady,reading);

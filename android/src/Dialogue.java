@@ -182,7 +182,7 @@ final class Dialogue {
                     x=(relative?x:0)+v;
             }
         }
-        private static float number(String value){
+        static float number(String value){
             try{float n=Float.parseFloat(value);return Float.isFinite(n)?n:0;}
             catch(NumberFormatException e){return 0;}
         }
@@ -193,8 +193,10 @@ final class Dialogue {
         String background="";
         Sound music,ambient;
         final List<Sound> effects=new ArrayList<>();
+        Scenery scenery=new Scenery();
         Scene(){}
         Scene(Scene source){
+            scenery=source.scenery;
             source.actors.forEach((tag,actor)->actors.put(tag,new Actor(actor)));
             background=source.background;
             music=source.music;
@@ -219,7 +221,12 @@ final class Dialogue {
                 if(id.matches("[0-9]{7,9}[gx]?"))actors.put(tag,new Actor(id));
             }else if(actors.containsKey(tag))actors.get(tag).update(command.replaceFirst("^async",""),a);
             switch(command){
-                case "cleanall":actors.clear();background="";music=ambient=null;effects.clear();break;
+                case "cleanall":
+                    Scenery reset=new Scenery();
+                    reset.capture=scenery.capture;reset.mix=scenery.mix;
+                    reset.cover=scenery.cover;reset.color=scenery.color;
+                    scenery=reset;
+                    actors.clear();background="";music=ambient=null;effects.clear();break;
                 case "bg":background=tag.matches("abg[a-z0-9_]+")?tag:"";break;
                 case "bgmplay":
                     music=a.length>2 && a[2].matches("bgm[0-9]+")?new Sound(a,0,4):null;
@@ -269,7 +276,7 @@ final class Dialogue {
         this.before=before;
     }
 
-    private static int millis(String[] fields,int index){
+    static int millis(String[] fields,int index){
         if(index>=fields.length)return 0;
         try{
             float seconds=Float.parseFloat(fields[index]);
@@ -281,6 +288,7 @@ final class Dialogue {
     private static Pose interval(Map<String,String> state,boolean visible,
             SortedMap<Integer,List<String>> pending,int duration,Scene scene){
         Pose pose=new Pose(state,visible,scene);
+        scene.scenery=scene.scenery.after(duration);
         for(Actor actor:scene.actors.values())actor.advance(duration);
         SortedMap<Integer,List<String>> later=new TreeMap<>();
         for(Map.Entry<Integer,List<String>> step:pending.entrySet()){
@@ -314,7 +322,13 @@ final class Dialogue {
         for(String row:script.replace("\ufeff","").split("\\r?\\n")){
             String[] a=row.trim().split(",",-1);
             scene.update(a);
-            switch(a[0].toLowerCase(Locale.ROOT)){
+            String command=a[0].toLowerCase(Locale.ROOT);
+            int block=scene.scenery.update(command,a);
+            if(block>0){
+                Pose pose=interval(state,visible,pending,block,scene);
+                if(!lines.isEmpty())before.add(new Wait(block,true,pose));
+            }
+            switch(command){
                 case "l2dshow":
                     visible=true;
                     pending.clear();

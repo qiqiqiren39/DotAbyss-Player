@@ -63,5 +63,33 @@ public final class DialogueCheck {
             jump.jumpOffset(0)!=-30 || jump.jumpOffset(400)!=-30 ||
             jump.jumpOffset(Long.MAX_VALUE)!=0 || lines.get(2).pose.scene.actors.get("b").jump!=null)
             throw new AssertionError("Targeted motion through waits and instant seeking");
+        checkScenery();
+    }
+
+    private static void checkScenery(){
+        List<Dialogue> lines=Dialogue.parse("bg,abg1\nmessage,,First\n"
+            +"asynccrossfadeready,STOP\nwaitorclick,0.2\nbg,abg2\nscale,BACK,,0,1.3,1.3,Set\n"
+            +"asyncmove,BACK,,0,-300,20,Set,CONT\nblur,on ,BACK,0\n"
+            +"asynccrossfade,0.5,0,0,1,1,STOP\nwait,0.25\nmessage,,Second\n"
+            +"transitionfade,Tra02,out,White,0.2\nbg,abg3\ntransitionfade,Tra01,in,White,0.4\n"
+            +"asynccameramove,EaseInTarget,Y,400,1,CONT,0.1\n"
+            +"asynccamerazoom,2,1,LinearTarget,CONT,0.1\nwait,0.6\nmessage,,Third\n"
+            +"cleanall\nmessage,,Last");
+        Dialogue second=lines.get(1),third=lines.get(2);
+        Scenery old=second.before.get(0).pose.scene.scenery,now=second.pose.scene.scenery;
+        if(old.x.target!=0 || old.sx.target!=1 || old.mix.target!=0 ||
+            now.capture!=old.capture || now.mix.at(0)!=.5f || now.mix.at(Long.MAX_VALUE)!=1 ||
+            now.x.target!=300 || now.y.target!=-20 || now.sx.target!=1.3f || now.blur.target!=1)
+            throw new AssertionError("Background and snapshot across a partial dissolve");
+        Scenery out=third.before.get(0).pose.scene.scenery,in=third.before.get(1).pose.scene.scenery;
+        if(out.color!=0xffffffff || out.cover.at(100)!=.5f || in.cover.at(100)!=.75f ||
+            !third.before.get(0).pose.scene.background.equals("abg2") ||
+            !third.before.get(1).pose.scene.background.equals("abg3"))
+            throw new AssertionError("Synchronous fades must bracket the scene change");
+        Scenery camera=third.pose.scene.scenery,last=lines.get(3).pose.scene.scenery;
+        if(camera.cameraY.at(0)!=100 || camera.zoom.at(0)!=1.5f ||
+            camera.cameraY.at(Long.MAX_VALUE)!=400 || camera.end()!=500 ||
+            last.zoom.target!=1 || last.blur.target!=0 || last.x.target!=0)
+            throw new AssertionError("Camera timing, seeking and reset");
     }
 }
