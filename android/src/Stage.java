@@ -12,12 +12,13 @@ final class Stage extends WebViewClient {
     private final WebView view;
     private final Map<String,Media.Texture> textures=new TreeMap<>();
     private final Map<String,File> clips=new HashMap<>();
-    private final Runnable fallback;
+    private final Runnable onReady,fallback;
     private byte[] model,manifest;
 
-    Stage(WebView view, File home, Runnable fallback){
+    Stage(WebView view, File home, Runnable onReady, Runnable fallback){
         this.view=view;
         this.home=home;
+        this.onReady=onReady;
         this.fallback=fallback;
         view.setWebViewClient(this);
         view.setBackgroundColor(0xff111621);
@@ -30,7 +31,8 @@ final class Stage extends WebViewClient {
             @Override public boolean onConsoleMessage(ConsoleMessage m){
                 String text=m.message();
                 if(text.matches("Stage [a-zA-Z0-9 .:_-]{1,96}"))Log.i("AbyssPlayer",text);
-                if(text.startsWith("Stage error"))fallback.run();
+                if(text.startsWith("Stage ready "))view.post(onReady);
+                if(text.startsWith("Stage error"))view.post(fallback);
                 return true;
             }
         });
@@ -64,7 +66,6 @@ final class Stage extends WebViewClient {
 
     void start(){view.loadUrl(BASE+"stage.html");}
 
-    private Dialogue current;
     private String frameMode="native";
 
     void setFrameMode(String mode){
@@ -74,12 +75,13 @@ final class Stage extends WebViewClient {
 
     @Override public void onPageFinished(WebView v,String url){
         setFrameMode(frameMode);
-        if(current!=null)show(current);
     }
 
     void show(Dialogue line){
-        current=line;
-        view.evaluateJavascript("window.pose="+new JSONArray(line.motions)+";window.applyPose?.()",null);
+        JSONArray steps=new JSONArray();
+        line.steps.forEach((ms,pose)->steps.put(new JSONArray().put(ms.intValue()).put(new JSONArray(pose))));
+        view.evaluateJavascript("window.pose="+new JSONArray(line.motions)+
+            ";window.poseSteps="+steps+";window.playLine?.()",null);
     }
 
     @Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest req){return true;}

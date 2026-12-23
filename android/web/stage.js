@@ -173,14 +173,15 @@ async function start(){
     }
     return cache.get(file);
   }
-  window.applyPose=async()=>{
+  async function applyPose(pose){
     const id=++version, next=[];
     try{
-      for(const name of window.pose||['scene01_loop']){
+      for(const name of pose||['scene01_loop']){
         const current=active.find(a=>a.name===name);
         if(current){next.push(current);continue}
         const motion=await load(name);
         const loop=name.endsWith('_loop')?motion:await load(name+'_loop');
+        if(id!==version)return;
         if(motion||loop)next.push({name,motion:motion||loop,loop,start:performance.now()});
       }
       if(id===version){
@@ -188,8 +189,23 @@ async function start(){
         console.log('Stage curves '+active.reduce((n,item)=>n+item.motion.rows.length,0));
       }
     }catch(e){console.log('Stage motion failed '+e.name)}
+  }
+  let steps=[],cursor=0,started=0;
+  window.playLine=()=>{
+    steps=window.poseSteps||[];
+    cursor=0;
+    started=performance.now();
+    applyPose(window.pose);
   };
   internal.on('beforeModelUpdate',()=>{
+    const elapsed=performance.now()-started;
+    const previous=cursor;
+    while(cursor<steps.length && steps[cursor][0]<=elapsed)cursor++;
+    if(cursor!==previous){
+      const [ms,pose]=steps[cursor-1];
+      console.log('Stage pose '+ms+' ms at '+Math.round(elapsed));
+      applyPose(pose);
+    }
     for(const item of active){
       let t=(performance.now()-item.start)/1000, motion=item.motion;
       if(t>=motion.duration && item.loop){
@@ -199,6 +215,5 @@ async function start(){
     }
   });
   console.log('Stage ready '+bindings.size);
-  window.applyPose();
 }
 start().catch(e=>console.log('Stage error '+e.name));

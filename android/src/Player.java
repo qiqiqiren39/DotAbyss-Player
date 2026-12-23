@@ -32,7 +32,18 @@ public final class Player extends Activity {
     private Framing framingMode=Framing.NATIVE;
     private SeekBar progress;
     private LinearLayout panel;
-    private boolean running,audible,resumed,ready,failed;
+    private boolean running,audible,resumed,ready,failed,loading;
+    private final Runnable loadTimeout=()->finishLoading(false);
+
+    private void finishLoading(boolean success){
+        if(!loading || isDestroyed() || isFinishing())return;
+        web.removeCallbacks(loadTimeout);
+        loading=false;
+        failed=!success;
+        if(failed)framing.setVisibility(View.GONE);
+        show(position);
+    }
+
     private int dp(int n){return Math.round(getResources().getDisplayMetrics().density*n);}
 
     private TextView label(LinearLayout parent,int size,int color){
@@ -152,12 +163,7 @@ public final class Player extends Activity {
         });
         next=button(bar,"下句",()->move(1));
         setContentView(frame);
-        stage=new Stage(web,home,()->{
-            panel.setVisibility(View.VISIBLE);
-            framing.setVisibility(View.GONE);
-            failed=true;web.setVisibility(View.INVISIBLE);
-            notice.setText("模型暂不可用 · 文字模式");
-        });
+        stage=new Stage(web,home,()->finishLoading(true),loadTimeout);
         media=new Media(home);
         worker.execute(()->read(home));
     }
@@ -180,6 +186,8 @@ public final class Player extends Activity {
                 if(ready){
                     framing.setVisibility(View.VISIBLE);
                     stage.setFrameMode(framingMode.mode);
+                    loading=true;
+                    web.postDelayed(loadTimeout,15000);
                     stage.start();
                 }
                 Log.i("AbyssPlayer","Lines "+lines.size()+" model "+ready);
@@ -216,6 +224,10 @@ public final class Player extends Activity {
         next.setText(i+1==lines.size()?"重读":"下句");
         getPreferences(0).edit().putInt(key,i).apply();
         web.setVisibility(ready&&!failed&&line.visible?View.VISIBLE:View.INVISIBLE);
+        if(loading){
+            notice.setText(count+"   ·   模型加载中");
+            return;
+        }
         if(ready&&!failed)stage.show(line);
         if(audible && resumed)media.play(line.voice,this,()->notice.setText(count+"   ·   该句语音不可用"));
         else media.stop();
@@ -224,9 +236,12 @@ public final class Player extends Activity {
 
     private void schedule(){
         timer.removeCallbacksAndMessages(null);
-        if(!running)return;
+        if(!running||loading)return;
         if(position+1==lines.size()){pause();return;}
-        timer.postDelayed(this::advanceWhenReady,Math.max(3000,lines.get(position).text.length()*180L));
+        Dialogue line=lines.get(position);
+        long reading=Math.max(3000,line.text.length()*180L);
+        if(!line.steps.isEmpty())reading=Math.max(reading,line.steps.lastKey()+500L);
+        timer.postDelayed(this::advanceWhenReady,reading);
     }
 
     private void advanceWhenReady(){
@@ -267,6 +282,7 @@ public final class Player extends Activity {
     }
 
     @Override public void onDestroy(){
+        web.removeCallbacks(loadTimeout);
         worker.shutdownNow();media.close();
         ((ViewGroup)web.getParent()).removeView(web);web.destroy();super.onDestroy();
     }
