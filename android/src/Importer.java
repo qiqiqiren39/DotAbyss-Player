@@ -14,9 +14,9 @@ final class Importer {
     Importer(CacheAccess source){this.source=source;}
     static class Scene {
         final String id;
-        final int source;
+        final String source;
         final Map<String,String> parts=new TreeMap<>();
-        Scene(String id,int source){this.id=id;this.source=source;}
+        Scene(String id,String source){this.id=id;this.source=source;}
         boolean live(){return parts.containsKey("prefab") && parts.containsKey("model");}
     }
     private static boolean filenameChar(char c) {
@@ -25,11 +25,11 @@ final class Importer {
     }
     List<Scene> scan() throws IOException {
         Map<String,Scene> found=new TreeMap<>();
-        for(int i=0;i<2;i++) {
+        for(String i:source.sources()) {
             byte[] bytes=source.catalog(i);
             if(bytes==null)continue;
             String catalog=new String(bytes,StandardCharsets.ISO_8859_1);
-            Set<String> hashes=source.hashes(i);
+            Set<String> hashes=null;
             Map<String,Scene> scenes=new TreeMap<>();
             Matcher m=NAME.matcher("");
             // Avoid running a regex over every byte of the binary catalog.
@@ -38,6 +38,7 @@ final class Importer {
                 while(end<catalog.length() && filenameChar(catalog.charAt(end)))end++;
                 if(!m.reset(catalog.substring(at,end)).lookingAt())continue;
                 String hash=m.group(2),id=m.group(1);
+                if(hashes==null)hashes=source.hashes(i);
                 if(!hashes.contains(hash))continue;
                 int start=at;
                 while(start>0 && filenameChar(catalog.charAt(start-1)))start--;

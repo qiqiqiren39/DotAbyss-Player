@@ -14,7 +14,8 @@ import java.util.concurrent.*;
 public final class Main extends Activity {
     final ExecutorService worker=Executors.newSingleThreadExecutor();
     TextView status;
-    LinearLayout rows;
+    ListView rows;
+    Spinner sources;
     Button scan;
     Wireless adb;
     Button pair;
@@ -116,7 +117,7 @@ public final class Main extends Activity {
         android.util.Log.w("AbyssImport",reason+" "+Arrays.toString(e.getStackTrace()));
         message(msg+"（"+reason+"）");
     }
-    void busy(String msg){scan.setEnabled(false);pair.setEnabled(false);status.setText(msg);}
+    void busy(String msg){sources.setEnabled(false);scan.setEnabled(false);pair.setEnabled(false);status.setText(msg);}
     int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
     TextView label(String s,int size){
         TextView t=new TextView(this);t.setText(s);t.setTextSize(size);
@@ -124,7 +125,7 @@ public final class Main extends Activity {
     }
     void message(String text){
         android.util.Log.i("AbyssImport",text);
-        runOnUiThread(()->{status.setText(text);scan.setEnabled(true);pair.setEnabled(true);});
+        runOnUiThread(()->{status.setText(text);sources.setEnabled(true);scan.setEnabled(true);pair.setEnabled(true);});
     }
     public void onCreate(Bundle b){
         super.onCreate(b);
@@ -148,9 +149,12 @@ public final class Main extends Activity {
         scan=new Button(this);scan.setText("连接本机并扫描游戏缓存");
         root.addView(scan);
         status=label("开启无线调试，首次使用请配对。只连接本机。",14);root.addView(status);
-        ScrollView scroll=new ScrollView(this);
-        rows=new LinearLayout(this);rows.setOrientation(LinearLayout.VERTICAL);
-        scroll.addView(rows);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));setContentView(root);
+        sources=new Spinner(this);
+        sources.setVisibility(View.GONE);
+        root.addView(sources,new LinearLayout.LayoutParams(-1,dp(48)));
+        rows=new ListView(this);
+        root.addView(rows,new LinearLayout.LayoutParams(-1,0,1));
+        setContentView(root);
         if(Build.VERSION.SDK_INT<30){busy("无线调试需要 Android 11 或更高版本");return;}
         worker.execute(()->{
             try{adb=new Wireless();android.util.Log.i("AbyssImport","Local key ready");}
@@ -164,7 +168,9 @@ public final class Main extends Activity {
         else status.setText("点首次配对 → 无线调试 → 使用配对码配对设备。下拉通知栏输入六位码即可。");
     }
     void load(int n){
-        busy("正在连接本机并匹配剧情…");rows.removeAllViews();
+        busy("正在连接本机并匹配剧情…");rows.setAdapter(null);
+        sources.setVisibility(View.GONE);
+        sources.setAdapter(null);
         worker.execute(()->{
             try{
                 if(adb==null)adb=new Wireless();
@@ -175,33 +181,56 @@ public final class Main extends Activity {
                 Importer importer=new Importer(adb);
                 List<Importer.Scene> list=importer.scan();
                 android.util.Log.i("AbyssImport","Scan ms: "+(SystemClock.elapsedRealtime()-started));
-                runOnUiThread(()->{
-                    int live=0;
-                    for(Importer.Scene s:list){
-                        if(s.live())live++;
-                        Button button=new Button(this);
-                        button.setText((s.source==0?"补丁版":"原版")+"   "+s.id+"   "+(s.live()?"Live2D":"脚本")+" · "+s.parts.size()+" 包");
-                        button.setOnClickListener(v->{
-                            if(!scan.isEnabled())return;
-                            busy("正在解包 "+s.id);
-                            worker.execute(()->{
-                                try{
-                                    String summary=importer.extract(s,getFilesDir());
-                                    runOnUiThread(()->{
-                                        if(isDestroyed()||isFinishing())return;
-                                        refreshRecent();
-                                        message("已导入  "+summary);
-                                        if(hasWindowFocus())play(false);
-                                    });
-                                }
-                                catch(Exception e){error("解包失败，请重新扫描",e);}
-                            });
-                        });
-                        rows.addView(button);
-                    }
-                    message("已找到 "+list.size()+" 条脚本，含 "+live+" 组模型");
-                });
+                runOnUiThread(()->showSources(importer,list));
             }catch(Exception|LinkageError e){error("连接或扫描失败，请检查无线调试或重新配对",e);}
+        });
+    }
+    private void showSources(Importer importer,List<Importer.Scene> list){
+        if(isDestroyed()||isFinishing())return;
+        Map<String,List<Importer.Scene>> groups=new TreeMap<>();
+        for(Importer.Scene scene:list)groups.computeIfAbsent(scene.source,k->new ArrayList<>()).add(scene);
+        if(groups.isEmpty()){
+            message("未找到已缓存的剧情，请先在游戏内下载资源");
+            return;
+        }
+        List<String> names=new ArrayList<>(groups.keySet());
+        names.sort((a,b)->Integer.compare(groups.get(b).size(),groups.get(a).size()));
+        ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,names);
+        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        sources.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){
+            public void onNothingSelected(AdapterView<?> parent){}
+            public void onItemSelected(AdapterView<?> parent,View v,int index,long id){
+                showScenes(importer,groups.get(names.get(index)));
+            }
+        });
+        sources.setAdapter(adapter);
+        sources.setVisibility(View.VISIBLE);
+    }
+    private void showScenes(Importer importer,List<Importer.Scene> scenes){
+        List<String> titles=new ArrayList<>();
+        int live=0;
+        for(Importer.Scene s:scenes){
+            if(s.live())live++;
+            titles.add(s.id+"   "+(s.live()?"Live2D":"脚本")+" · "+s.parts.size()+" 包");
+        }
+        rows.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_list_item_1,titles));
+        rows.setOnItemClickListener((parent,v,index,id)->importScene(importer,scenes.get(index)));
+        message("当前来源 "+scenes.size()+" 条脚本，含 "+live+" 组模型");
+    }
+    private void importScene(Importer importer,Importer.Scene s){
+        if(!scan.isEnabled())return;
+        busy("正在解包 "+s.id);
+        worker.execute(()->{
+            try{
+                String summary=importer.extract(s,getFilesDir());
+                runOnUiThread(()->{
+                    if(isDestroyed()||isFinishing())return;
+                    refreshRecent();
+                    message("已导入  "+summary);
+                    if(hasWindowFocus())play(false);
+                });
+            }
+            catch(Exception e){error("解包失败，请重新扫描",e);}
         });
     }
     public void onDestroy(){

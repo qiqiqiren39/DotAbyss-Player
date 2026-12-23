@@ -18,7 +18,7 @@ final class Wireless extends AbsAdbConnectionManager implements CacheAccess {
     private static final Pattern HASH=Pattern.compile("[a-f0-9]{32}");
     private final Certificate cert;
     private final PrivateKey key;
-    private final Map<Integer,Map<String,String>> files=new HashMap<>();
+    private final Map<String,Map<String,String>> files=new HashMap<>();
 
     Wireless() throws Exception {
         setApi(Build.VERSION.SDK_INT);
@@ -41,7 +41,19 @@ final class Wireless extends AbsAdbConnectionManager implements CacheAccess {
     @Override protected PrivateKey getPrivateKey(){return key;}
     @Override protected Certificate getCertificate(){return cert;}
 
-    private String root(int i){return "/sdcard/Android/data/"+PACKAGES[i]+"/files/";}
+    public List<String> sources()throws IOException{
+        files.clear();
+        List<String> result=new ArrayList<>();
+        String candidates=lines("pm list packages --user current | while read -r entry; do "+
+            "pkg=${entry#package:}; base=/sdcard/Android/data/$pkg/files; "+
+            "[ -d \"$base/com.unity.addressables\" ] && [ -d \"$base/UnityCache/Shared\" ] && echo \"$pkg\"; done");
+        for(String name:candidates.split("\n"))if(CacheAccess.validPackage(name))result.add(name);
+        return result;
+    }
+    private String root(String name)throws IOException{
+        if(!CacheAccess.validPackage(name))throw new IOException("无效包名");
+        return "/sdcard/Android/data/"+name+"/files/";
+    }
     // The ADB stream may report a pending close while its final packet is queued.
     // Read the advertised byte count for files, and a NUL terminator for listings.
     private byte[] file(String path) throws IOException {
@@ -73,15 +85,17 @@ final class Wireless extends AbsAdbConnectionManager implements CacheAccess {
             }
         }catch(InterruptedException e){Thread.currentThread().interrupt();throw new IOException(e);}
     }
-    public byte[] catalog(int i)throws IOException{
+    public byte[] catalog(String i)throws IOException{
         String base=root(i)+"com.unity.addressables/";
         String path=lines("ls -t "+base+"*.bin 2>/dev/null | head -1");
         if(path.isEmpty())return null;
         if(!path.startsWith(base)||!path.substring(base.length()).matches("-?\\d+\\.bin"))
             throw new IOException("目录文件异常");
+        // Reject unrelated Unity games before transferring their catalog.
+        if(lines("grep -aFq hmr_ "+path+" 2>/dev/null && echo yes").isEmpty())return null;
         return file(path);
     }
-    public Set<String> hashes(int i)throws IOException{
+    public Set<String> hashes(String i)throws IOException{
         String base=root(i)+"UnityCache/Shared/";
         Map<String,String> all=new HashMap<>();
         for(String path:lines("find "+base+" -type f -name __data 2>/dev/null").split("\n")){
@@ -93,7 +107,7 @@ final class Wireless extends AbsAdbConnectionManager implements CacheAccess {
         files.put(i,all);
         return all.keySet();
     }
-    public byte[] bundle(int i,String hash)throws IOException{
+    public byte[] bundle(String i,String hash)throws IOException{
         String path=files.get(i).get(hash);
         if(path==null)throw new IOException("缓存已变化，请重新扫描");
         return file(path);

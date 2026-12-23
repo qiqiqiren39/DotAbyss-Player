@@ -5,37 +5,49 @@ import java.util.*;
 import java.nio.file.Files;
 
 interface CacheAccess {
-    String[] PACKAGES={"jp.co.fanzagames.dotabyss_x_a.patcher","jp.co.fanzagames.dotabyss_x_a"};
-    byte[] catalog(int source) throws IOException;
-    Set<String> hashes(int source) throws IOException;
-    byte[] bundle(int source,String hash) throws IOException;
+    static boolean validPackage(String name){
+        return name.matches("[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z][a-zA-Z0-9_]*)+");
+    }
+    List<String> sources() throws IOException;
+    byte[] catalog(String source) throws IOException;
+    Set<String> hashes(String source) throws IOException;
+    byte[] bundle(String source,String hash) throws IOException;
 
     final class Local implements CacheAccess {
         private final File home;
-        private final Map<Integer,Map<String,File>> index=new HashMap<>();
+        private final Map<String,Map<String,File>> index=new HashMap<>();
         Local(File home){this.home=home;}
+        public List<String> sources(){
+            index.clear();
+            List<String> result=new ArrayList<>();
+            File[] dirs=home.listFiles();
+            if(dirs!=null)for(File dir:dirs)if(validPackage(dir.getName()) &&
+                new File(dir,"UnityCache/Shared").isDirectory())result.add(dir.getName());
+            Collections.sort(result);
+            return result;
+        }
         private byte[] read(File p) throws IOException {
             UnityBundle.check(p.length()>0 && p.length()<=UnityBundle.LIMIT);
             return Files.readAllBytes(p.toPath());
         }
-        public byte[] catalog(int source)throws IOException {
-            File[] list=new File(home,PACKAGES[source]+"/com.unity.addressables").listFiles();
+        public byte[] catalog(String source)throws IOException {
+            File[] list=new File(home,source+"/com.unity.addressables").listFiles();
             File best=null;
             if(list!=null)for(File f:list)if(f.getName().matches("-?\\d+\\.bin") &&
                 (best==null || f.lastModified()>best.lastModified()))best=f;
             return best==null?null:read(best);
         }
-        public Set<String> hashes(int source){
+        public Set<String> hashes(String source){
             Map<String,File> files=new HashMap<>();
             index.put(source,files);
-            File[] dirs=new File(home,PACKAGES[source]+"/UnityCache/Shared").listFiles();
+            File[] dirs=new File(home,source+"/UnityCache/Shared").listFiles();
             if(dirs!=null)for(File dir:dirs){
                 File[] versions=dir.listFiles();
-                if(versions!=null)for(File v:versions)if(v.getName().matches("[a-f0-9]{32}"))
+                if(versions!=null)for(File v:versions)if(new File(v,"__data").isFile() && v.getName().matches("[a-f0-9]{32}"))
                     files.put(v.getName(),new File(v,"__data"));
             }
             return files.keySet();
         }
-        public byte[] bundle(int source,String hash)throws IOException{return read(index.get(source).get(hash));}
+        public byte[] bundle(String source,String hash)throws IOException{return read(index.get(source).get(hash));}
     }
 }
