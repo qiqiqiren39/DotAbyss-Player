@@ -64,6 +64,29 @@ public final class DialogueCheck {
             jump.jumpOffset(Long.MAX_VALUE)!=0 || lines.get(2).pose.scene.actors.get("b").jump!=null)
             throw new AssertionError("Targeted motion through waits and instant seeking");
         checkScenery();
+        checkTimeline();
+    }
+
+    private static void checkTimeline(){
+        List<Dialogue> lines=Dialogue.parse("title,Intro\nwait,1\nwindow,on,0.15\nmessage,,First\n"
+            +"labeljump,keep\ncleanall\nmessage,,Skipped\n:Keep\ncharaload,a,100301000\n"
+            +"asynccharaface,a,FaceSad,STOP,2\nasynccharaface,a,EyeClose,STOP,1\n"
+            +"asynccharaface,a,EyeOpen,STOP,3\nwait,1.5\nasyncwait\n"
+            +"subimage,UI/BG/Novel/abg12,layer,0,CHARA,2,FRONT\n"
+            +"scale,SUBIMAGE,layer,0,150,150,LinearTarget\n"
+            +"subimagefade,layer,0,0.5,1\npriority,a,CHARA,3,FRONT\nmessage,,Last\n"
+            +"window,off,0.1\nfade,out,Black,1\nlabeljump,keep");
+        Dialogue last=lines.get(1);
+        if(lines.size()!=2||!lines.get(0).before.get(0).pose.scene.title.equals("Intro")||
+            last.ending.size()!=2||last.ending.get(0).pose.scene.window||last.before.size()!=3)
+            throw new AssertionError("Intro, branch, ending and cycle guard");
+        Dialogue.Actor actor=last.before.get(1).pose.scene.actors.get("a");
+        if(last.before.get(1).ms!=1500||!actor.closed||!actor.at(500).face.equals("sad")||
+            actor.at(1500).closed||!actor.face.equals("normal")||last.pose.scene.actors.get("a").priority!=3)
+            throw new AssertionError("Delayed expressions must not mutate earlier poses");
+        Dialogue.Actor overlay=last.before.get(2).pose.scene.actors.get("layer");
+        if(overlay.scale!=1.5f||overlay.priority!=2||Dialogue.Tween.value(overlay.fade,overlay.alpha,500)!=.25f)
+            throw new AssertionError("Overlay scaling, order and opacity");
     }
 
     private static void checkScenery(){

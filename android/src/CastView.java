@@ -15,6 +15,7 @@ final class CastView extends View {
     private final Map<String,Sheet> sheets=new HashMap<>();
     private final Set<String> pending=new HashSet<>();
     private final Paint paint=new Paint(Paint.FILTER_BITMAP_FLAG);
+    private final ColorFilter dim=new LightingColorFilter(0xff999999,0);
     private long started;
     private int duration;
     private Collection<Dialogue.Actor> actors=Collections.emptyList();
@@ -36,7 +37,9 @@ final class CastView extends View {
         started=SystemClock.uptimeMillis();
         duration=0;
         if(animate)for(Dialogue.Actor actor:scene.actors.values())duration=Math.max(duration,actor.end());
-        actors=scene.actors.values();
+        List<Dialogue.Actor> ordered=new ArrayList<>(scene.actors.values());
+        ordered.sort(Comparator.comparingInt(a->a.priority));
+        actors=ordered;
         sheets.keySet().removeIf(id->!visible(id));
         for(Dialogue.Actor actor:actors){
             if(!needed(actor))continue;
@@ -49,7 +52,8 @@ final class CastView extends View {
         if(sheets.containsKey(id)||!pending.add(id))return;
         worker.execute(()->{
             try{
-                Sheet sheet=new Sheet(new File(home,"charastand"+id+".bundle"),id.startsWith(EMO));
+                Sheet sheet=id.startsWith("abg")?new Sheet(home,id):
+                    new Sheet(new File(home,"charastand"+id+".bundle"),id.startsWith(EMO));
                 post(()->{
                     pending.remove(id);
                     if(visible(id)){sheets.put(id,sheet);invalidate();}
@@ -64,6 +68,13 @@ final class CastView extends View {
     private static final class Sheet {
         final Portrait data;
         final Map<Long,Bitmap> images=new HashMap<>();
+        Sheet(File home,String id)throws IOException{
+            data=null;
+            Media.Texture texture=new Media.Texture(new File(home,id+".tex"));
+            UnityBundle.check((long)texture.width*texture.height<=8L*1024*1024);
+            images.put(0L,texture.bitmap(new File(home,id+".resS")));
+            Log.i("AbyssPlayer","Overlay loaded "+id);
+        }
         Sheet(File file,boolean effect)throws IOException{
             data=new Portrait(Files.readAllBytes(file.toPath()),effect);
             long remaining=(effect?1L:8L)*1024*1024;
@@ -93,7 +104,8 @@ final class CastView extends View {
     @Override protected void onDraw(Canvas canvas){
         float unit=getHeight()/2048f;
         long t=duration==0?Long.MAX_VALUE:SystemClock.uptimeMillis()-started;
-        for(Dialogue.Actor actor:actors){
+        for(Dialogue.Actor entry:actors){
+            Dialogue.Actor actor=entry.at(t);
             Sheet sheet=sheets.get(actor.id);
             float alpha=Tween.value(actor.fade,actor.alpha,t);
             if(sheet==null||alpha<=0)continue;
@@ -117,15 +129,30 @@ final class CastView extends View {
                 }
             }
             Portrait data=sheet.data;
+            paint.setColorFilter(actor.focused?null:dim);
+            paint.setAlpha(Math.round(alpha*255));
+            if(data==null){
+                Bitmap image=sheet.images.get(0L);
+                float ratio=scale*Math.max(getWidth()/(float)image.getWidth(),getHeight()/(float)image.getHeight());
+                float w=image.getWidth()*ratio/2,h=image.getHeight()*ratio/2;
+                canvas.save();
+                canvas.translate(getWidth()/2f,getHeight()/2f);
+                canvas.drawBitmap(image,null,new RectF(-w,-h,w,h),paint);
+                canvas.restore();
+                continue;
+            }
             Portrait.Layout b=data.body,f=data.face;
             Portrait.Sprite body=data.sprites.get("body");
             canvas.save();
             canvas.translate(getWidth()/2f+x*unit,getHeight()/2f-y*unit);
             canvas.scale(unit*scale,unit*scale);
+            if(actor.left>0||actor.right>0){
+                float half=b.w*Math.abs(b.sx)/2;
+                canvas.clipRect(b.x-half+actor.left,-8192,b.x+half-actor.right,8192);
+            }
             canvas.save();
             canvas.translate(b.x,-b.y);
             canvas.scale(b.sx,b.sy);
-            paint.setAlpha(Math.round(alpha*255));
             sheet.draw(canvas,paint,body,new RectF(-b.w/2,-b.h/2,b.w/2,b.h/2));
             String key=actor.closed && data.sprites.containsKey("closed")?"closed":actor.face;
             Portrait.Sprite face=data.sprites.getOrDefault(key,data.sprites.get("normal"));

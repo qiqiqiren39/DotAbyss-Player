@@ -27,7 +27,9 @@ try {
     Copy-Item -Recurse web out/tmp/assets
     $library=Join-Path (Split-Path -Parent (Resolve-Path $Vendor).Path) 'library.json'
     if(Test-Path $library){
-        $names=(Get-Content -Raw -Encoding utf8 $library | ConvertFrom-Json -AsHashtable).characterNames
+        $index=Get-Content -Raw -Encoding utf8 $library | ConvertFrom-Json -AsHashtable
+        $names=$index.characterNames
+        if($index.speakerNames){$index.speakerNames | ConvertTo-Json -Compress | Set-Content -Encoding utf8NoBOM out/tmp/assets/speakers.json}
         if($names){$names | ConvertTo-Json -Depth 5 -Compress | Set-Content -Encoding utf8NoBOM out/tmp/assets/characters.json}
     }
     foreach($js in 'pixi.min.js','live2dcubismcore.min.js','cubism4.min.js'){

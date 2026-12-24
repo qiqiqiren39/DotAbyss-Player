@@ -33,7 +33,8 @@ final class Scenery {
         }
         return result;
     }
-    int capture;
+    int capture,lineColor,rayCount;
+    Dialogue.Motion shake;
     float dx,dy,scaleX=1,scaleY=1;
     Scenery(){}
     private Scenery(Scenery s,int ms){
@@ -41,11 +42,13 @@ final class Scenery {
         blur=s.blur.after(ms);
         cameraX=s.cameraX.after(ms);cameraY=s.cameraY.after(ms);zoom=s.zoom.after(ms);
         cover=s.cover.after(ms);color=s.color;fill=s.fill;fromFill=s.fromFill;tint=s.tint.after(ms);
+        lineColor=s.lineColor;rayCount=s.rayCount;
+        shake=s.shake==null?null:s.shake.after(ms);
         mix=s.mix.after(ms);capture=s.capture;
         dx=s.dx;dy=s.dy;scaleX=s.scaleX;scaleY=s.scaleY;
     }
     int end(){
-        int end=0;
+        int end=shake==null?0:shake.end;
         for(Track track:new Track[]{x,y,sx,sy,blur,cameraX,cameraY,zoom,cover,mix,tint})
             end=Math.max(end,track.end());
         return end;
@@ -69,6 +72,20 @@ final class Scenery {
         String cmd=async?command.substring(5):command;
         int ms=0;
         switch(cmd){
+            case "linework":
+                rayCount=a.length<4||!a[1].equalsIgnoreCase("on")?0:
+                    a[3].equalsIgnoreCase("light")?44:a[3].equalsIgnoreCase("middle")?76:108;
+                lineColor=a.length>2&&a[2].equalsIgnoreCase("white")?0x99ffffff:0x99000000;
+                break;
+            case "shakeallstop":shake=null;break;
+            case "shakeall":{
+                if(a.length<6)break;
+                ms=time(a,5);
+                int count=Math.max(1,Math.min(100,(int)number(a,4)));
+                int delay=time(a,10);
+                shake=ms==0?null:new Dialogue.Motion(number(a,1),number(a,2),delay,Math.max(1,ms/count),delay+ms);
+                break;
+            }
             case "move":case "scale":{
                 if(a.length<7 || !a[1].equalsIgnoreCase("back"))break;
                 ms=time(a,3);

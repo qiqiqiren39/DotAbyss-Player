@@ -13,6 +13,8 @@ interface CacheAccess {
     Set<String> hashes(String source) throws IOException;
     byte[] bundle(String source,String hash) throws IOException;
 
+    default byte[] translation(String source,String id)throws IOException{return null;}
+
     final class Local implements CacheAccess {
         private final File home;
         private final Map<String,Map<String,File>> index=new HashMap<>();

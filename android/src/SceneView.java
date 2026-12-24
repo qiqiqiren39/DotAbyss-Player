@@ -117,11 +117,36 @@ final class SceneView extends FrameLayout {
         if(blur>0)layer(canvas,image.soft,image.blur,w,h,x,y,blur);
     }
 
+    private final Path rays=new Path();
+    private void linework(Canvas canvas){
+        if(state.rayCount==0)return;
+        rays.rewind();
+        for(int i=0;i<state.rayCount;i++){
+            double angle=i*2*Math.PI/state.rayCount;
+            float x=(float)Math.cos(angle)*getWidth(),y=(float)Math.sin(angle)*getHeight();
+            float length=.31f+(i*37%19)*.009f;
+            rays.moveTo(x-y*.008f,y+x*.008f);
+            rays.lineTo(x*length,y*length);
+            rays.lineTo(x+y*.008f,y-x*.008f);
+            rays.close();
+        }
+        canvas.save();
+        canvas.translate(getWidth()/2f,getHeight()/2f);
+        paint.setColor(state.lineColor);
+        canvas.drawPath(rays,paint);
+        paint.setColor(Color.WHITE);
+        canvas.restore();
+    }
+
     @Override protected void dispatchDraw(Canvas canvas){
         long t=duration==0?Long.MAX_VALUE:onReady!=null?0:SystemClock.uptimeMillis()-started;
         float unit=getHeight()/2048f,zoom=state.zoom.at(t);
         float cx=getWidth()/2f-state.cameraX.at(t)*unit;
         float cy=getHeight()/2f+state.cameraY.at(t)*unit;
+        if(state.shake!=null){
+            float f=state.shake.shakeFactor(t)*unit;
+            cx+=state.shake.x*f;cy-=state.shake.y*f;
+        }
         backdrop(canvas,t,unit,zoom,cx,cy);
         canvas.save();
         canvas.translate(cx,cy);
@@ -129,6 +154,7 @@ final class SceneView extends FrameLayout {
         canvas.translate(-getWidth()/2f,-getHeight()/2f);
         super.dispatchDraw(canvas);
         canvas.restore();
+        linework(canvas);
         float mix=state.mix.at(t);
         if(mix>=1)previous=null;
         if(previous!=null){

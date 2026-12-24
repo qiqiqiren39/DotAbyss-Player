@@ -104,6 +104,10 @@ final class Importer {
                 requested.add("charastand"+fields[2].toLowerCase(Locale.ROOT));
             if(fields.length>=3 && fields[0].toLowerCase(Locale.ROOT).matches("(?:async)?charaemo"))
                 requested.add("charastand_prefabs_emo_"+fields[2].toLowerCase(Locale.ROOT));
+            if(fields.length>=2 && fields[0].equalsIgnoreCase("subimage")){
+                String file=fields[1].substring(fields[1].lastIndexOf('/')+1).toLowerCase(Locale.ROOT);
+                if(file.matches("abg[a-z0-9_]+"))requested.add(file);
+            }
             if(fields.length>=2 && fields[0].equalsIgnoreCase("bg"))requested.add(fields[1]);
             if(fields.length>=3 && fields[0].toLowerCase(Locale.ROOT).matches("bgmplay|(?:async)?seplay"))
                 requested.add(fields[2]);
@@ -173,7 +177,10 @@ final class Importer {
             if(s.live())UnityBundle.check(new File(dir,"model.moc3").length()>0 && new File(dir,"prefab.resS").length()>0);
             for(String k:new String[]{"voice","bgv"})if(s.parts.containsKey(k))UnityBundle.check(new File(dir,k+".acb").length()>0);
             int shared=optional(s,dir,script);
-            String summary=s.id+" · "+s.parts.size()+" 个剧情包 · "+shared+" 个公共资源"
+            byte[] translation=null;
+            try{translation=source.translation(s.source,s.id);}catch(IOException ignored){}
+            if(translation!=null)Files.write(new File(dir,"zh.json").toPath(),translation);
+            String summary=s.id+" · "+s.parts.size()+" 个剧情包 · "+shared+" 个公共资源"+(translation!=null?" · 中文":"")
                 +(s.live()?" · "+clips[0]+" 段内嵌动作 · "+textures[0]+" 张纹理":"");
             Files.write(new File(dir,"info.txt").toPath(),summary.getBytes(StandardCharsets.UTF_8));
             File info=new File(current,"info.txt");

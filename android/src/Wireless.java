@@ -108,6 +108,13 @@ final class Wireless extends AbsAdbConnectionManager implements CacheAccess {
         files.put(i,all);
         return all.keySet();
     }
+    public byte[] translation(String source,String id)throws IOException{
+        if(!id.matches("[0-9]{10,11}"))throw new IOException();
+        String path=root(source)+"MelonLoader/UserData/AbyssMod/translations/novels/hmr_"+id+"/zh_Hans.json";
+        String size=lines("stat -c %s "+path+" 2>/dev/null");
+        if(!size.matches("[0-9]{1,7}")||Integer.parseInt(size)>1024*1024)return null;
+        return file(path);
+    }
     public byte[] bundle(String i,String hash)throws IOException{
         String path=files.get(i).get(hash);
         if(path==null)throw new IOException("缓存已变化，请重新扫描");

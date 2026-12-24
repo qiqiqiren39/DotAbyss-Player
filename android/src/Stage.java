@@ -77,10 +77,10 @@ final class Stage extends WebViewClient {
         setFrameMode(frameMode);
     }
 
-    void show(Dialogue.Pose line){
+    void show(Dialogue.Pose line,boolean animate){
         JSONArray steps=new JSONArray();
-        line.steps.forEach((ms,pose)->steps.put(new JSONArray().put(ms.intValue()).put(new JSONArray(pose))));
-        view.evaluateJavascript("window.pose="+new JSONArray(line.motions)+
+        if(animate)line.steps.forEach((ms,pose)->steps.put(new JSONArray().put(ms.intValue()).put(new JSONArray(pose))));
+        view.evaluateJavascript("window.pose="+new JSONArray(animate||line.steps.isEmpty()?line.motions:line.steps.get(line.steps.lastKey()))+
             ";window.poseSteps="+steps+";window.playLine?.()",null);
     }
 

@@ -137,9 +137,12 @@ public final class Main extends Activity {
         super.onCreate(b);
         prefs=getSharedPreferences(PairService.PREFS,0);
         LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(0xff111621);root.setPadding(dp(20),dp(24),dp(20),dp(12));
-        root.setOnApplyWindowInsetsListener((v,w)->{
-            v.setPadding(dp(20),dp(16)+w.getSystemWindowInsetTop(),dp(20),dp(8)+w.getSystemWindowInsetBottom());return w;
+        LinearLayout page=new LinearLayout(this);
+        page.setBackgroundColor(0xff111621);
+        page.setOnApplyWindowInsetsListener((v,w)->{
+            v.setPadding(dp(20)+w.getSystemWindowInsetLeft(),dp(16)+w.getSystemWindowInsetTop(),
+                dp(20)+w.getSystemWindowInsetRight(),dp(8)+w.getSystemWindowInsetBottom());
+            return w;
         });
         root.addView(label("深渊放映室",27));
         root.addView(label("本地资源  /  点剧情即可导入播放，离线保留最近两条",14));
@@ -172,8 +175,27 @@ public final class Main extends Activity {
         root.addView(filters);
         chapters=new Chapters(this);
         rows=new ListView(this);
-        root.addView(rows,new LinearLayout.LayoutParams(-1,0,1));
-        setContentView(root);
+        ScrollView sidebar=new ScrollView(this){
+            @Override protected void onMeasure(int width,int height){
+                if(page.getOrientation()==LinearLayout.VERTICAL)
+                    height=MeasureSpec.makeMeasureSpec(MeasureSpec.getSize(height)*2/3,MeasureSpec.AT_MOST);
+                super.onMeasure(width,height);
+            }
+        };
+        sidebar.addView(root);
+        page.setOrientation(LinearLayout.VERTICAL);
+        page.addView(sidebar,new LinearLayout.LayoutParams(-1,-2));
+        page.addView(rows,new LinearLayout.LayoutParams(-1,0,1));
+        page.addOnLayoutChangeListener((v,l,t,r,bottom,ol,ot,or,ob)->{
+            if(r-l==or-ol&&bottom-t==ob-ot)return;
+            boolean wide=r-l>bottom-t && r-l>=dp(580);
+            page.setOrientation(wide?LinearLayout.HORIZONTAL:LinearLayout.VERTICAL);
+            sidebar.setLayoutParams(wide?new LinearLayout.LayoutParams(0,-1,4):
+                new LinearLayout.LayoutParams(-1,-2));
+            rows.setLayoutParams(wide?new LinearLayout.LayoutParams(0,-1,6):
+                new LinearLayout.LayoutParams(-1,0,1));
+        });
+        setContentView(page);
         if(Build.VERSION.SDK_INT<30){busy("无线调试需要 Android 11 或更高版本");return;}
         worker.execute(()->{
             try{adb=new Wireless();android.util.Log.i("AbyssImport","Local key ready");}
