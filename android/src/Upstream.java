@@ -4,8 +4,6 @@ import android.util.Log;
 import org.json.JSONObject;
 import java.io.*;
 import java.net.URL;
-import java.nio.file.Files;
-import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.util.*;
 import javax.net.ssl.HttpsURLConnection;
@@ -75,22 +73,28 @@ final class Upstream {
         return null;
     }
 
-    static Table sync(File home,String id,Table previous)throws Exception{
+    private static JSONObject manifest;
+    private static long checkedAt;
+
+    private static synchronized String version(String key,boolean force)throws Exception{
+        if(force||manifest==null||android.os.SystemClock.elapsedRealtime()-checkedAt>=600_000){
+            manifest=fetch(MANIFEST);
+            checkedAt=android.os.SystemClock.elapsedRealtime();
+        }
+        return manifest.optString(key,"");
+    }
+
+    static Table sync(File home,String id,Table previous,boolean force)throws Exception{
         if(!id.matches("[0-9]{10,11}"))throw new IOException("Invalid scene");
         String key="novels/hmr_"+id;
-        String version=fetch(MANIFEST).optString(key,"");
+        String version=version(key,force);
         if(version.isEmpty())return null;
         if(!version.matches("[a-f0-9]{32}"))throw new IOException("Invalid version");
         if(previous!=null&&previous.version.equals(version))return previous;
         if(Thread.interrupted())throw new InterruptedException();
         Table next=new Table(version,fetch(CDN+key+".json"));
         byte[] bytes=new JSONObject().put("id",id).put("version",version).put("data",next.data).toString().getBytes(UTF_8);
-        if(Thread.interrupted())throw new InterruptedException();
-        File tmp=new File(home,"upstream.tmp");
-        try{
-            Files.write(tmp.toPath(),bytes);
-            Files.move(tmp.toPath(),new File(home,"upstream.json").toPath(),StandardCopyOption.ATOMIC_MOVE);
-        }finally{Files.deleteIfExists(tmp.toPath());}
+        Importer.storeTranslation(home,id,bytes);
         return next;
     }
 }

@@ -369,7 +369,7 @@ public final class Player extends Activity {
                         language=k;
                         getPreferences(0).edit().putInt("language",k).apply();
                         caption(line);
-                        if(k!=0)syncChinese(true);
+                        if(k!=0)syncChinese(false);
                         d.dismiss();
                     }).show();break;
                 case 1:
@@ -377,21 +377,20 @@ public final class Player extends Activity {
                         pace=k;getPreferences(0).edit().putInt("pace",k).apply();d.dismiss();
                     }).show();break;
                 case 2:
-                    String[] history=new String[position+1];
-                    for(int i=0;i<history.length;i++){
-                        Dialogue entry=lines.get(i);
-                        history[i]=(i+1)+"  "+subtitles.name(entry,language)+"\n"+subtitles.text(entry,language);
-                    }
+                    history=new ArrayAdapter<Dialogue>(this,android.R.layout.simple_list_item_1,lines.subList(0,position+1)){
+                        @Override public View getView(int index,View recycled,ViewGroup parent){
+                            TextView row=(TextView)super.getView(index,recycled,parent);
+                            Dialogue entry=getItem(index);
+                            row.setText((index+1)+"  "+subtitles.name(entry,language)+"\n"+subtitles.text(entry,language));
+                            row.setSingleLine(false);
+                            row.setTextSize(16);
+                            row.getLayoutParams().height=ViewGroup.LayoutParams.WRAP_CONTENT;
+                            return row;
+                        }
+                    };
                     AlertDialog log=new AlertDialog.Builder(this).setTitle("对白记录 · 点选跳转")
-                        .setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_list_item_1,history){
-                            @Override public View getView(int index,View recycled,ViewGroup parent){
-                                TextView row=(TextView)super.getView(index,recycled,parent);
-                                row.setSingleLine(false);
-                                row.setTextSize(16);
-                                row.getLayoutParams().height=ViewGroup.LayoutParams.WRAP_CONTENT;
-                                return row;
-                            }
-                        },(d,k)->{soundtrack.stop();show(k);}).show();
+                        .setAdapter(history,(d,k)->{soundtrack.stop();show(k);})
+                        .setOnDismissListener(d->history=null).show();
                     log.getListView().setSelection(position);
                     break;
                 case 3:
@@ -417,33 +416,44 @@ public final class Player extends Activity {
     }
 
     private final ExecutorService translations=Executors.newSingleThreadExecutor();
-    private boolean syncing;
+    private ArrayAdapter<Dialogue> history;
+    private boolean syncing,reportSync;
 
     private void syncChinese(boolean manual){
-        if(manual)Toast.makeText(this,"正在同步上游中文",Toast.LENGTH_SHORT).show();
+        if(manual){
+            reportSync=true;
+            Toast.makeText(this,"正在同步上游中文",Toast.LENGTH_SHORT).show();
+        }
         if(syncing)return;
         syncing=true;
+        reportSync=manual;
         Upstream.Table previous=subtitles.table();
         String id=subtitles.id;
         translations.execute(()->{
             try{
-                Upstream.Table result=Upstream.sync(home,id,previous);
+                Upstream.Table result=Upstream.sync(home,id,previous,manual);
                 runOnUiThread(()->{
                     syncing=false;
                     if(isFinishing()||isDestroyed())return;
                     if(result!=null){
                         Log.i("AbyssPlayer","Chinese "+id+" "+result.data.length()+(result==previous?" cached":" downloaded"));
                         subtitles.update(result);
-                        if(result!=previous&&language!=0&&waitIndex<0)caption(lines.get(position));
+                        if(result!=previous&&language!=0){
+                            if(history!=null)history.notifyDataSetChanged();
+                            if(waitIndex<0){
+                                caption(lines.get(position));
+                                if(running)schedule();
+                            }
+                        }
                     }
-                    if(manual||result==null&&previous==null)
+                    if(reportSync||result==null&&previous==null)
                         Toast.makeText(this,result==null?"上游暂无本段中文":"本段中文已同步",Toast.LENGTH_SHORT).show();
                 });
             }catch(Exception e){
                 Log.w("AbyssPlayer","Chinese sync: "+e.getClass().getSimpleName()+" "+e.getMessage());
                 runOnUiThread(()->{
                     syncing=false;
-                    if(!isFinishing()&&!isDestroyed()&&(manual||previous==null))
+                    if(!isFinishing()&&!isDestroyed()&&(reportSync||previous==null))
                         Toast.makeText(this,"中文同步失败，可在「更多」中重试",Toast.LENGTH_SHORT).show();
                 });
             }

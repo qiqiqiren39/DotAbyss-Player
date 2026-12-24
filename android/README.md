@@ -1,4 +1,4 @@
-# Android 端播放验证版 0.20.1
+# Android 端播放验证版 0.20.2
 
 运行环境：Android 11 以上 ARM64。无线调试使用 Android 系统配对，连接固定到本机回环地址。不再安装或调用 Shizuku。Android 10 没有此配对入口。
 
@@ -12,7 +12,7 @@
 
 长按「下句」快进，松手定位。长按画面隐藏全部界面，或从「更多」仅隐藏对白。「更多」可调整四路音量、主角名、字号、对白区高度、面板不透明度、进度条和动态马赛克。详见[播放验收清单](播放验收清单.md)。
 
-「更多」可切换中文（默认）、日文或双语，调整三档自动速度，查看对白记录并跳转、重播本句语音或从头播放。中文和双语模式打开剧情时，先显示缓存，再后台检查 LocaleHub 简中清单。仅在缺少译文或版本变化时从上游下载当前剧情的 novels/hmr_<编号>.json，按上游版本摘要校验，通过后刷新当前句，不重播。可点「更多 → 同步上游中文」重试。联网请求仅需清单和剧情编号，不上传台词。译文随最近两段剧情轮换，无需 PC 词库。按原文逐句匹配，优先使用上游译文，其次使用导入时从游戏补丁缓存取得的 zh_Hans.json，仍缺译时显示原文。
+「更多」可切换中文（默认）、日文或双语，调整三档自动速度，查看对白记录并跳转、重播本句语音或从头播放。中文和双语模式打开剧情时，先显示缓存，再后台检查 LocaleHub 简中清单。仅在缺少译文或版本变化时从上游下载当前剧情的 novels/hmr_<编号>.json，按上游版本摘要校验，通过后刷新当前句，不重播。同一进程内自动检查复用 10 分钟内的版本清单。点「更多 → 同步上游中文」可立即重新检查。重新导入最近两段中的任一段会保留对应译文，重新读取时校验版本摘要。联网请求仅需清单和剧情编号，不上传台词。译文随最近两段剧情轮换，无需 PC 词库。按原文逐句匹配，优先使用上游译文，其次使用导入时从游戏补丁缓存取得的 zh_Hans.json，仍缺译时显示原文。
 
 画幅按钮在「原生 / 完整」间切换，自动记忆。旧版「适配」「铺满」回退到「原生」。原生以 2712×1220 真机同一 CG 的多帧比对为基准：对 2176×1696 模型居中取宽 1920，4:3 到 20:9 随比例调整可见高度；更宽的屏幕保留至少 864 高度，向两侧扩展。接近方形或特别宽的窗口可能留边。完整等比显示整个模型，未知尺寸也按完整显示。其他比例为适配策略，尚未逐机比对原版。
 
@@ -35,9 +35,11 @@
 
 native.ps1 固定 vgmstream 提交和 texture2ddecoder 1.0.6 的源码包哈希。首次构建下载并编译，后续复用 out/native。许可随 APK 的 assets/vgmstream.txt、texture2ddecoder.txt 和 THIRD_PARTY.md 提供。应用不含游戏素材。
 
-对白测试：在仓库根目录运行以下命令。
+缓存轮换和对白测试：在仓库根目录运行以下命令。
 
 ~~~powershell
+javac -encoding UTF-8 --release 11 -d android/out/check android/src/CacheAccess.java android/src/UnityBundle.java android/src/Importer.java android/tests/CacheCheck.java
+java -cp android/out/check org.dotabyss.player.CacheCheck
 javac -encoding UTF-8 --release 11 -d android/out/check android/src/Dialogue.java android/src/Scenery.java android/tests/DialogueCheck.java
 java -cp android/out/check org.dotabyss.player.DialogueCheck
 node --check android/web/stage.js

@@ -187,16 +187,40 @@ final class Importer {
             String summary=s.id+" · "+s.parts.size()+" 个剧情包 · "+shared+" 个公共资源"+(translation!=null?" · 中文":"")
                 +(s.live()?" · "+clips[0]+" 段内嵌动作 · "+textures[0]+" 张纹理":"");
             Files.write(new File(dir,"info.txt").toPath(),summary.getBytes(StandardCharsets.UTF_8));
-            File info=new File(current,"info.txt");
-            boolean refresh=info.isFile() && new String(Files.readAllBytes(info.toPath()),StandardCharsets.UTF_8).startsWith(s.id+" ");
-            if(refresh)old=new File(home,"replaced");
-            clean(old);
-            if(current.exists())Files.move(current.toPath(),old.toPath());
-            try{Files.move(dir.toPath(),current.toPath());}
-            catch(IOException e){if(old.exists())Files.move(old.toPath(),current.toPath());throw e;}
-            File prev=new File(old,"info.txt");
-            if(prev.isFile() && new String(Files.readAllBytes(prev.toPath()),StandardCharsets.UTF_8).startsWith(s.id+" "))clean(old);
+            publish(dir,current,old,s.id);
             return summary;
         }finally{clean(dir);}
+    }
+
+    private static boolean contains(File folder,String id)throws IOException{
+        File info=new File(folder,"info.txt");
+        return info.isFile()&&new String(Files.readAllBytes(info.toPath()),StandardCharsets.UTF_8).startsWith(id+" ");
+    }
+
+    // Only serialize the final directory swap and subtitle writes, never network or unpacking.
+    static synchronized void publish(File dir,File current,File old,String id)throws IOException{
+        boolean refresh=contains(current,id);
+        boolean revisit=!refresh&&contains(old,id);
+        if(refresh||revisit){
+            File cache=new File(refresh?current:old,"upstream.json");
+            if(cache.isFile()&&cache.length()<=1024*1024)
+                Files.copy(cache.toPath(),new File(dir,"upstream.json").toPath());
+        }
+        if(refresh)old=new File(current.getParentFile(),"replaced");
+        clean(old);
+        if(current.exists())Files.move(current.toPath(),old.toPath());
+        try{Files.move(dir.toPath(),current.toPath());}
+        catch(IOException e){if(old.exists())Files.move(old.toPath(),current.toPath());throw e;}
+        if(refresh)clean(old);
+    }
+
+    static synchronized void storeTranslation(File folder,String id,byte[] bytes)throws IOException{
+        if(Thread.currentThread().isInterrupted()||!contains(folder,id))throw new InterruptedIOException();
+        if(bytes.length>1024*1024)throw new IOException("Oversized subtitle cache");
+        Path tmp=new File(folder,"upstream.tmp").toPath();
+        try{
+            Files.write(tmp,bytes);
+            Files.move(tmp,new File(folder,"upstream.json").toPath(),StandardCopyOption.ATOMIC_MOVE);
+        }finally{Files.deleteIfExists(tmp);}
     }
 }
