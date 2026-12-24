@@ -2,8 +2,6 @@ package org.dotabyss.player;
 
 import android.app.Activity;
 import android.app.AlertDialog;
-import android.content.Intent;
-import android.net.Uri;
 import android.graphics.drawable.GradientDrawable;
 import android.text.method.ScrollingMovementMethod;
 import android.os.*;
@@ -292,7 +290,7 @@ public final class Player extends Activity {
             if(model)try{stage.prepare();}catch(Exception e){
                 model=false;Log.w("AbyssPlayer","Model: "+e.getClass().getSimpleName());
             }
-            Subtitles dictionary=new Subtitles(this,home,id,getPreferences(0).getString("folder",""));
+            Subtitles dictionary=new Subtitles(this,home,id);
             boolean available=model;
             runOnUiThread(()->{
                 if(isDestroyed()||isFinishing())return;
@@ -324,6 +322,7 @@ public final class Player extends Activity {
                     }
                 }
                 position=start;
+                if(language!=0)syncChinese(false);
                 if(loading)show(start);else{progress.setEnabled(true);begin();}
             });
         }catch(Exception e){runOnUiThread(()->notice.setText("未能读取对白，请返回重新导入"));}
@@ -348,7 +347,7 @@ public final class Player extends Activity {
         Dialogue line=lines.get(position);
         String[] items={"字幕："+LANG[language],"自动速度："+RATE[pace],"对白记录","重播本句语音",
             "从头播放","分轨音量","对白与界面","主角名",hidden?"显示对白":"隐藏对白","隐藏全部界面",
-            "动态马赛克："+(settings.mosaic()?"开":"关"),"选择 PC 词库（locale）","操作提示"};
+            "动态马赛克："+(settings.mosaic()?"开":"关"),"同步上游中文","操作提示"};
         GridView grid=new GridView(this);
         grid.setNumColumns(getResources().getConfiguration().screenWidthDp>=680?3:2);
         grid.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_list_item_1,items){
@@ -370,8 +369,7 @@ public final class Player extends Activity {
                         language=k;
                         getPreferences(0).edit().putInt("language",k).apply();
                         caption(line);
-                        if(k!=0&&subtitles.translated(line).equals(line.text))
-                            Toast.makeText(this,"本句暂无译文，显示原文",Toast.LENGTH_SHORT).show();
+                        if(k!=0)syncChinese(true);
                         d.dismiss();
                     }).show();break;
                 case 1:
@@ -412,28 +410,44 @@ public final class Player extends Activity {
                     new AlertDialog.Builder(this).setTitle("播放操作")
                         .setMessage("按住下句快进，松手停下。长按画面隐藏界面，轻点恢复。\n\n键盘：空格或 → 推进，← 回退，按住 Ctrl 快进，H 隐藏界面，M 切换动态马赛克，F 切换全屏，Esc 返回。")
                         .setPositiveButton("知道了",null).show();break;
-                case 11:
-                    try{startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
-                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION),1);}
-                    catch(android.content.ActivityNotFoundException e){notice.setText("未找到文件选择器");}
-                    break;
+                case 11:syncChinese(true);break;
             }
         });
         menu.show();
     }
 
-    @Override protected void onActivityResult(int request,int result,Intent data){
-        super.onActivityResult(request,result,data);
-        if(request!=1||result!=RESULT_OK||data==null||data.getData()==null)return;
-        Uri folder=data.getData();
-        String old=getPreferences(0).getString("folder","");
-        try{getContentResolver().takePersistableUriPermission(folder,Intent.FLAG_GRANT_READ_URI_PERMISSION);}
-        catch(SecurityException e){notice.setText("无法读取词库");return;}
-        getPreferences(0).edit().putString("folder",folder.toString()).apply();
-        if(!old.isEmpty()&&!old.equals(folder.toString()))try{
-            getContentResolver().releasePersistableUriPermission(Uri.parse(old),Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        }catch(SecurityException ignored){}
-        recreate();
+    private final ExecutorService translations=Executors.newSingleThreadExecutor();
+    private boolean syncing;
+
+    private void syncChinese(boolean manual){
+        if(manual)Toast.makeText(this,"正在同步上游中文",Toast.LENGTH_SHORT).show();
+        if(syncing)return;
+        syncing=true;
+        Upstream.Table previous=subtitles.table();
+        String id=subtitles.id;
+        translations.execute(()->{
+            try{
+                Upstream.Table result=Upstream.sync(home,id,previous);
+                runOnUiThread(()->{
+                    syncing=false;
+                    if(isFinishing()||isDestroyed())return;
+                    if(result!=null){
+                        Log.i("AbyssPlayer","Chinese "+id+" "+result.data.length()+(result==previous?" cached":" downloaded"));
+                        subtitles.update(result);
+                        if(result!=previous&&language!=0&&waitIndex<0)caption(lines.get(position));
+                    }
+                    if(manual||result==null&&previous==null)
+                        Toast.makeText(this,result==null?"上游暂无本段中文":"本段中文已同步",Toast.LENGTH_SHORT).show();
+                });
+            }catch(Exception e){
+                Log.w("AbyssPlayer","Chinese sync: "+e.getClass().getSimpleName()+" "+e.getMessage());
+                runOnUiThread(()->{
+                    syncing=false;
+                    if(!isFinishing()&&!isDestroyed()&&(manual||previous==null))
+                        Toast.makeText(this,"中文同步失败，可在「更多」中重试",Toast.LENGTH_SHORT).show();
+                });
+            }
+        });
     }
 
     private void restart(){
@@ -611,7 +625,7 @@ public final class Player extends Activity {
 
     @Override public void onDestroy(){
         web.removeCallbacks(loadTimeout);
-        worker.shutdownNow();media.close();soundtrack.close();
+        translations.shutdownNow();worker.shutdownNow();media.close();soundtrack.close();
         ((ViewGroup)web.getParent()).removeView(web);web.destroy();super.onDestroy();
     }
 }
