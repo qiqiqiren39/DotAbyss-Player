@@ -17,7 +17,8 @@ public final class Main extends Activity {
     ListView rows;
     private Chapters chapters;
     private LinearLayout filters;
-    private Button search,category;
+    private Button search,category,manage;
+    private Map<String,Importer.Report> reports=Collections.emptyMap();
     WatchLibrary library;
     private enum ViewMode {
         ALL("全部"),STARS("收藏"),RECENT("最近观看");
@@ -130,7 +131,7 @@ public final class Main extends Activity {
         android.util.Log.w("AbyssImport",reason+" "+Arrays.toString(e.getStackTrace()));
         message(msg+"（"+reason+"）");
     }
-    void busy(String msg){search.setEnabled(false);category.setEnabled(false);onlyLive.setEnabled(false);sources.setEnabled(false);scan.setEnabled(false);pair.setEnabled(false);status.setText(msg);}
+    void busy(String msg){manage.setEnabled(false);search.setEnabled(false);category.setEnabled(false);onlyLive.setEnabled(false);sources.setEnabled(false);scan.setEnabled(false);pair.setEnabled(false);status.setText(msg);}
     int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
     TextView label(String s,int size){
         TextView t=new TextView(this);t.setText(s);t.setTextSize(size);
@@ -138,7 +139,7 @@ public final class Main extends Activity {
     }
     void message(String text){
         android.util.Log.i("AbyssImport",text);
-        runOnUiThread(()->{status.setText(text);search.setEnabled(true);category.setEnabled(true);onlyLive.setEnabled(true);sources.setEnabled(true);scan.setEnabled(true);pair.setEnabled(true);});
+        runOnUiThread(()->{status.setText(text);manage.setEnabled(true);search.setEnabled(true);category.setEnabled(true);onlyLive.setEnabled(true);sources.setEnabled(true);scan.setEnabled(true);pair.setEnabled(true);});
     }
     public void onCreate(Bundle b){
         super.onCreate(b);
@@ -162,7 +163,12 @@ public final class Main extends Activity {
         }
         refreshRecent();
         pair=new Button(this);pair.setText("首次配对");pair.setOnClickListener(v->begin(PAIR));
-        root.addView(pair);
+        manage=new Button(this);manage.setText("资源管理");
+        manage.setOnClickListener(v->new ResourcesDialog(this,reports).open());
+        LinearLayout actions=new LinearLayout(this);
+        actions.addView(pair,new LinearLayout.LayoutParams(0,-2,1));
+        actions.addView(manage,new LinearLayout.LayoutParams(0,-2,1));
+        root.addView(actions);
         scan=new Button(this);scan.setText("连接本机并扫描游戏缓存");
         root.addView(scan);
         status=label("开启无线调试，首次使用请配对。只连接本机。",14);root.addView(status);
@@ -223,7 +229,7 @@ public final class Main extends Activity {
                 new LinearLayout.LayoutParams(-1,0,1));
         });
         setContentView(page);
-        if(Build.VERSION.SDK_INT<30){busy("无线调试需要 Android 11 或更高版本");return;}
+        if(Build.VERSION.SDK_INT<30){busy("无线调试需要 Android 11 或更高版本");manage.setEnabled(true);return;}
         worker.execute(()->{
             try{adb=new Wireless();android.util.Log.i("AbyssImport","Local key ready");}
             catch(Exception|LinkageError e){error("无法初始化无线配对",e);}
@@ -242,6 +248,7 @@ public final class Main extends Activity {
         sources.setAdapter(null);
         filters.setVisibility(View.GONE);
         currentScenes=Collections.emptyList();
+        reports=Collections.emptyMap();
         worker.execute(()->{
             try{
                 if(adb==null)adb=new Wireless();
@@ -259,7 +266,9 @@ public final class Main extends Activity {
     private void showSources(Importer importer,List<Importer.Scene> list){
         if(isDestroyed()||isFinishing())return;
         Map<String,List<Importer.Scene>> groups=new TreeMap<>();
-        for(Importer.Scene scene:list)groups.computeIfAbsent(scene.source,k->new ArrayList<>()).add(scene);
+        reports=importer.reports;
+        for(String name:reports.keySet())groups.put(name,new ArrayList<>());
+        for(Importer.Scene scene:list)groups.get(scene.source).add(scene);
         if(groups.isEmpty()){
             message("未找到已缓存的剧情，请先在游戏内下载资源");
             return;
@@ -336,10 +345,33 @@ public final class Main extends Activity {
         if(recentMode)matches.sort(Comparator.comparingLong((Importer.Scene s)->library.watched(s.id)).reversed());
         else matches.sort(Comparator.comparing(s->s.id));
         String empty=mode==ViewMode.STARS?"没有匹配的收藏，长按分段按钮即可收藏":"没有匹配的剧情，请调整筛选条件";
+        if(currentScenes.isEmpty())empty="此来源没有本地脚本，请在游戏中下载后重新扫描";
         status.setText(matches.isEmpty()?empty:
             "显示 "+matches.size()+" / "+currentScenes.size()+" 条剧情，含 "+live+" 组模型");
         chapters.update(currentScenes,matches,recentMode);
         if(reset||recentMode)rows.setSelection(0);
+    }
+    void clearOffline(boolean all){
+        if(!manage.isEnabled())return;
+        manage.setEnabled(false);
+        scan.setEnabled(false);
+        pair.setEnabled(false);
+        worker.execute(()->{
+            String result;
+            try{
+                Importer.clearOffline(getFilesDir(),all);
+                result="已清理离线解包";
+            }catch(IOException e){result="未能完全清理，请检查存储后重试";}
+            String notice=result;
+            runOnUiThread(()->{
+                if(isDestroyed()||isFinishing())return;
+                refreshRecent();
+                manage.setEnabled(true);
+                scan.setEnabled(Build.VERSION.SDK_INT>=30);
+                pair.setEnabled(Build.VERSION.SDK_INT>=30);
+                Toast.makeText(this,notice,Toast.LENGTH_SHORT).show();
+            });
+        });
     }
     private void importScene(Importer importer,Importer.Scene s){
         if(!scan.isEnabled())return;

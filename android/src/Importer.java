@@ -13,11 +13,33 @@ final class Importer {
     private static final Pattern SHARED=Pattern.compile(
         "(?:_novel_(?:se_|transition_textures_)?((?:tra[0-9]{2}\\.png|abg[a-z0-9_]+\\.png|se[0-9]+\\.acb))|(bgm[0-9]+\\.awb|charastand(?:[0-9]{7,9}[gx]?|_prefabs_emo_[a-z]+)\\.prefab))_([a-f0-9]{32})");
     private final Map<String,Map<String,String>> extras=new HashMap<>();
+    final Map<String,Report> reports=new TreeMap<>();
+    static final class Report {
+        int indexed,local,models,missingModel,missingVoice,missingBgv;
+        final List<String> gaps=new ArrayList<>();
+        void add(Scene scene){
+            if(!scene.expected.contains("script"))return;
+            indexed++;
+            List<String> missing=new ArrayList<>();
+            if(scene.parts.containsKey("script"))local++;
+            else missing.add("脚本");
+            if(scene.live())models++;
+            else if(scene.expected.contains("prefab")||scene.expected.contains("model")){
+                missingModel++;
+                missing.add("模型");
+            }
+            if(scene.missing("voice")){missingVoice++;missing.add("语音");}
+            if(scene.missing("bgv")){missingBgv++;missing.add("背景语音");}
+            if(!missing.isEmpty())gaps.add(scene.id+"   缺 "+String.join("、",missing));
+        }
+    }
     private final CacheAccess source;
     Importer(CacheAccess source){this.source=source;}
     static class Scene {
         final String id;
         final String source;
+        final Set<String> expected=new HashSet<>();
+        boolean missing(String key){return expected.contains(key)&&!parts.containsKey(key);}
         final Map<String,String> parts=new TreeMap<>();
         Scene(String id,String source){this.id=id;this.source=source;}
         boolean live(){return parts.containsKey("prefab") && parts.containsKey("model");}
@@ -28,6 +50,7 @@ final class Importer {
     }
     List<Scene> scan() throws IOException {
         extras.clear();
+        reports.clear();
         Map<String,Scene> found=new TreeMap<>();
         for(String i:source.sources()) {
             byte[] bytes=source.catalog(i);
@@ -43,7 +66,6 @@ final class Importer {
                 if(!m.reset(catalog.substring(at,end)).lookingAt())continue;
                 String hash=m.group(2),id=m.group(1);
                 if(hashes==null)hashes=source.hashes(i);
-                if(!hashes.contains(hash))continue;
                 int start=at;
                 while(start>0 && filenameChar(catalog.charAt(start-1)))start--;
                 String name=catalog.substring(start,at+m.end());
@@ -57,7 +79,9 @@ final class Importer {
                 else if(name.contains(".fade.asset_"))key="fade-"+hash;
                 if(key==null)continue;
                 if(!scenes.containsKey(id))scenes.put(id,new Scene(id,i));
-                scenes.get(id).parts.put(key,hash);
+                Scene scene=scenes.get(id);
+                scene.expected.add(key);
+                if(hashes.contains(hash))scene.parts.put(key,hash);
             }
             if(hashes!=null){
                 Map<String,String> shared=new HashMap<>();
@@ -68,7 +92,12 @@ final class Importer {
                 }
                 extras.put(i,shared);
             }
-            for(Scene s:scenes.values())if(s.parts.containsKey("script"))found.put(i+":"+s.id,s);
+            Report report=new Report();
+            for(Scene s:scenes.values()){
+                report.add(s);
+                if(s.parts.containsKey("script"))found.put(i+":"+s.id,s);
+            }
+            if(report.indexed>0)reports.put(i,report);
         }
         List<Scene> list=new ArrayList<>(found.values());
         list.sort((a,b)->Boolean.compare(b.live(),a.live()));
@@ -148,6 +177,15 @@ final class Importer {
         return imported;
     }
 
+    static synchronized void clearOffline(File home,boolean all)throws IOException{
+        clean(new File(home,"previous"));
+        if(all){
+            clean(new File(home,"pending"));
+            clean(new File(home,"replaced"));
+            clean(new File(home,"current"));
+        }
+    }
+
     String extract(Scene s,File home) throws IOException {
         File dir=new File(home,"pending"),current=new File(home,"current"),old=new File(home,"previous");
         clean(dir);
@@ -188,7 +226,7 @@ final class Importer {
             if(translation!=null)Files.write(new File(dir,"zh.json").toPath(),translation);
             String summary=s.id+" · "+s.parts.size()+" 个剧情包 · "+shared+" 个公共资源"+(translation!=null?" · 中文":"")
                 +(s.live()?" · "+clips[0]+" 段内嵌动作 · "+textures[0]+" 张纹理":"");
-            Files.write(new File(dir,"info.txt").toPath(),summary.getBytes(StandardCharsets.UTF_8));
+            Files.write(new File(dir,"info.txt").toPath(),(summary+"\n"+s.source).getBytes(StandardCharsets.UTF_8));
             publish(dir,current,old,s.id);
             return summary;
         }finally{clean(dir);}
