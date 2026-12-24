@@ -83,7 +83,7 @@ public final class Player extends Activity {
     private static final int[] SPEED={180,120,250};
     private static final String[] RATE={"标准","快速","慢速"};
     private final Runnable endWait=()->playInterval(waitIndex+1);
-    private String key;
+    private WatchLibrary library;
     private Stage stage;
     private WebView web;
     private Media media;
@@ -145,6 +145,7 @@ public final class Player extends Activity {
 
     @Override public void onCreate(Bundle state){
         super.onCreate(state);
+        library=new WatchLibrary(this);
         home=new File(getFilesDir(),getIntent().getBooleanExtra("previous",false)?"previous":"current");
         settings=new PlaybackSettings(this,this::applySettings);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -296,7 +297,7 @@ public final class Player extends Activity {
                 if(isDestroyed()||isFinishing())return;
                 subtitles=dictionary;
                 subtitles.setPlayer(settings.user());
-                lines=script;key="line."+id;
+                lines=script;
                 progress.setMax(lines.size()-1);
                 ready=available;
                 if(ready){
@@ -309,12 +310,12 @@ public final class Player extends Activity {
                     stage.start();
                 }
                 Log.i("AbyssPlayer","Lines "+lines.size()+" model "+ready);
-                int start=Math.min(lines.size()-1,getPreferences(0).getInt(key,0));
+                int start=Math.min(lines.size()-1,library.position(id));
                 if(start>0&&!getPreferences(0).getBoolean("narration."+id,false)){
                     int remaining=start;
                     for(int i=0;i<lines.size();i++)if(!lines.get(i).narration&&remaining--==0){start=i;break;}
                 }
-                getPreferences(0).edit().putBoolean("narration."+id,true).putInt(key,start).apply();
+                library.opened(id,lines.size(),start);
                 if(new File(home,"voice.acb").isFile()){
                     for(int i=start;i<lines.size();i++){
                         String cue=lines.get(i).voice;
@@ -347,7 +348,8 @@ public final class Player extends Activity {
         Dialogue line=lines.get(position);
         String[] items={"字幕："+LANG[language],"自动速度："+RATE[pace],"对白记录","重播本句语音",
             "从头播放","分轨音量","对白与界面","主角名",hidden?"显示对白":"隐藏对白","隐藏全部界面",
-            "动态马赛克："+(settings.mosaic()?"开":"关"),"同步上游中文","操作提示"};
+            "动态马赛克："+(settings.mosaic()?"开":"关"),"同步上游中文","操作提示",
+            library.starred(subtitles.id)?"★ 取消收藏":"☆ 收藏本段"};
         GridView grid=new GridView(this);
         grid.setNumColumns(getResources().getConfiguration().screenWidthDp>=680?3:2);
         grid.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_list_item_1,items){
@@ -410,6 +412,9 @@ public final class Player extends Activity {
                         .setMessage("按住下句快进，松手停下。长按画面隐藏界面，轻点恢复。\n\n键盘：空格或 → 推进，← 回退，按住 Ctrl 快进，H 隐藏界面，M 切换动态马赛克，F 切换全屏，Esc 返回。")
                         .setPositiveButton("知道了",null).show();break;
                 case 11:syncChinese(true);break;
+                case 13:
+                    Toast.makeText(this,library.toggle(subtitles.id)?"已收藏本段":"已取消收藏",Toast.LENGTH_SHORT).show();
+                    break;
             }
         });
         menu.show();
@@ -537,7 +542,7 @@ public final class Player extends Activity {
         progress.setProgress(i);
         prev.setEnabled(i>0);
         next.setText(i+1==lines.size()?"结束":"下句");
-        if(!skipping)getPreferences(0).edit().putInt(key,i).apply();
+        if(!skipping)library.save(subtitles.id,i);
         if(loading){
             notice.setText(count+"   ·   模型加载中");
             return;

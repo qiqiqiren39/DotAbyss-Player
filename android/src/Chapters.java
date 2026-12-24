@@ -43,12 +43,12 @@ final class Chapters extends BaseAdapter {
         thumbs.clear();
         notifyDataSetChanged();
     }
-    void update(List<Importer.Scene> all,List<Importer.Scene> matches){
+    void update(List<Importer.Scene> all,List<Importer.Scene> matches,boolean recent){
         generation++;
         thumbs.clear();
         for(Importer.Scene s:all)if(s.parts.containsKey("thumb"))thumbs.put(key(s),s.parts.get("thumb"));
-        Map<String,List<Importer.Scene>> chapters=new TreeMap<>();
-        for(Importer.Scene s:matches)chapters.computeIfAbsent(key(s),k->new ArrayList<>()).add(s);
+        Map<String,List<Importer.Scene>> chapters=new LinkedHashMap<>();
+        for(Importer.Scene s:matches)chapters.computeIfAbsent(recent?s.id:key(s),k->new ArrayList<>()).add(s);
         groups.clear();
         groups.addAll(chapters.values());
         for(List<Importer.Scene> parts:groups)parts.sort(Comparator.comparing(s->s.id));
@@ -91,8 +91,13 @@ final class Chapters extends BaseAdapter {
         row.buttons.removeAllViews();
         for(Importer.Scene s:parts){
             Button b=new Button(owner,null,android.R.attr.borderlessButtonStyle);
-            b.setText(s.live()?"Live2D":"第"+s.id.charAt(10)+"段");
-            b.setContentDescription(s.id+" "+b.getText());
+            String label=s.live()?"Live2D":"第"+s.id.charAt(10)+"段";
+            String progress=owner.library.progress(s.id);
+            boolean starred=owner.library.starred(s.id);
+            b.setText((starred?"★ ":"")+label+(progress.isEmpty()?"":"\n"+progress));
+            b.setMaxLines(2);
+            b.setContentDescription(s.id+" "+label+" "+progress+(starred?" 已收藏":"")+"，长按切换收藏");
+            b.setOnLongClickListener(v->{owner.toggleStar(s.id);return true;});
             b.setTextSize(13);
             b.setPadding(0,0,0,0);
             b.setAllCaps(false);

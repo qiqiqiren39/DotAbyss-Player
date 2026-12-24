@@ -17,7 +17,14 @@ public final class Main extends Activity {
     ListView rows;
     private Chapters chapters;
     private LinearLayout filters;
-    private Button search;
+    private Button search,category;
+    WatchLibrary library;
+    private enum ViewMode {
+        ALL("全部"),STARS("收藏"),RECENT("最近观看");
+        final String title;
+        ViewMode(String title){this.title=title;}
+    }
+    private ViewMode mode=ViewMode.ALL;
     private CheckBox onlyLive;
     private String query="";
     private List<Importer.Scene> currentScenes=Collections.emptyList();
@@ -37,7 +44,7 @@ public final class Main extends Activity {
             if(!info.isFile())continue;
             try(BufferedReader reader=new BufferedReader(new FileReader(info))){
                 String id=reader.readLine().split(" ")[0];
-                recent[i].setText((i==0?"继续播放   ":"上次剧情   ")+id);
+                recent[i].setText((library.starred(id)?"★ ":"")+(i==0?"继续播放   ":"上次剧情   ")+id+"  "+library.progress(id));
                 recent[i].setVisibility(View.VISIBLE);
             }catch(IOException ignored){}
         }
@@ -123,7 +130,7 @@ public final class Main extends Activity {
         android.util.Log.w("AbyssImport",reason+" "+Arrays.toString(e.getStackTrace()));
         message(msg+"（"+reason+"）");
     }
-    void busy(String msg){search.setEnabled(false);onlyLive.setEnabled(false);sources.setEnabled(false);scan.setEnabled(false);pair.setEnabled(false);status.setText(msg);}
+    void busy(String msg){search.setEnabled(false);category.setEnabled(false);onlyLive.setEnabled(false);sources.setEnabled(false);scan.setEnabled(false);pair.setEnabled(false);status.setText(msg);}
     int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
     TextView label(String s,int size){
         TextView t=new TextView(this);t.setText(s);t.setTextSize(size);
@@ -131,11 +138,12 @@ public final class Main extends Activity {
     }
     void message(String text){
         android.util.Log.i("AbyssImport",text);
-        runOnUiThread(()->{status.setText(text);search.setEnabled(true);onlyLive.setEnabled(true);sources.setEnabled(true);scan.setEnabled(true);pair.setEnabled(true);});
+        runOnUiThread(()->{status.setText(text);search.setEnabled(true);category.setEnabled(true);onlyLive.setEnabled(true);sources.setEnabled(true);scan.setEnabled(true);pair.setEnabled(true);});
     }
     public void onCreate(Bundle b){
         super.onCreate(b);
         prefs=getSharedPreferences(PairService.PREFS,0);
+        library=new WatchLibrary(this);
         LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);
         LinearLayout page=new LinearLayout(this);
         page.setBackgroundColor(0xff111621);
@@ -164,7 +172,26 @@ public final class Main extends Activity {
         filters=new LinearLayout(this);
         filters.setVisibility(View.GONE);
         filters.setGravity(Gravity.CENTER_VERTICAL);
+        category=new Button(this);
+        category.setText(mode.title+" ▾");
+        category.setMinWidth(dp(62));
+        category.setMinimumWidth(dp(62));
+        category.setOnClickListener(v->{
+            ViewMode[] modes=ViewMode.values();
+            String[] labels=new String[modes.length];
+            for(int i=0;i<modes.length;i++)labels[i]=modes[i].title;
+            new AlertDialog.Builder(this).setTitle("剧情列表")
+                .setSingleChoiceItems(labels,mode.ordinal(),(dialog,index)->{
+                    mode=modes[index];
+                    category.setText(mode.title+" ▾");
+                    filterScenes();
+                    dialog.dismiss();
+                }).show();
+        });
+        filters.addView(category);
         search=new Button(this);
+        search.setSingleLine(true);
+        search.setEllipsize(android.text.TextUtils.TruncateAt.END);
         search.setText("搜索角色或编号");
         search.setOnClickListener(v->editQuery());
         filters.addView(search,new LinearLayout.LayoutParams(0,-2,1));
@@ -278,20 +305,41 @@ public final class Main extends Activity {
         dialog.show();
         input.requestFocus();
     }
-    private void filterScenes(){
+    @Override protected void onResume(){
+        super.onResume();
+        refreshRecent();
+        if(!currentScenes.isEmpty()&&scan.isEnabled())filterScenes(false);
+    }
+
+    void toggleStar(String id){
+        if(!scan.isEnabled())return;
+        boolean starred=library.toggle(id);
+        Toast.makeText(this,starred?"已收藏本段":"已取消收藏",Toast.LENGTH_SHORT).show();
+        refreshRecent();
+        filterScenes(false);
+    }
+
+    private void filterScenes(){filterScenes(true);}
+    private void filterScenes(boolean reset){
         search.setText(query.isEmpty()?"搜索角色或编号":query);
         List<Importer.Scene> matches=new ArrayList<>();
         int live=0;
         for(Importer.Scene scene:currentScenes){
+            if(mode==ViewMode.STARS&&!library.starred(scene.id))continue;
+            if(mode==ViewMode.RECENT&&library.watched(scene.id)<0)continue;
             if(onlyLive.isChecked()&&!scene.live())continue;
             if(!chapters.matches(scene,query))continue;
             matches.add(scene);
             if(scene.live())live++;
         }
-        status.setText(matches.isEmpty()?"没有匹配的剧情，请调整筛选条件":
+        boolean recentMode=mode==ViewMode.RECENT;
+        if(recentMode)matches.sort(Comparator.comparingLong((Importer.Scene s)->library.watched(s.id)).reversed());
+        else matches.sort(Comparator.comparing(s->s.id));
+        String empty=mode==ViewMode.STARS?"没有匹配的收藏，长按分段按钮即可收藏":"没有匹配的剧情，请调整筛选条件";
+        status.setText(matches.isEmpty()?empty:
             "显示 "+matches.size()+" / "+currentScenes.size()+" 条剧情，含 "+live+" 组模型");
-        chapters.update(currentScenes,matches);
-        rows.setSelection(0);
+        chapters.update(currentScenes,matches,recentMode);
+        if(reset||recentMode)rows.setSelection(0);
     }
     private void importScene(Importer importer,Importer.Scene s){
         if(!scan.isEnabled())return;
