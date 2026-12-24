@@ -11,7 +11,7 @@ public class Check {
         if(scenes.isEmpty())throw new AssertionError("No scripts");
         for(Importer.Scene s:scenes){
             System.out.println(importer.extract(s,home));
-            if(s.live() && !new File(home,"current/clip-1.bin").isFile() &&
+            if(s.live() && !new File(OfflineStore.folder(home,s.id),"clip-1.bin").isFile() &&
                 s.parts.keySet().stream().noneMatch(k->k.startsWith("fade-")))
                 throw new AssertionError("No motions");
         }

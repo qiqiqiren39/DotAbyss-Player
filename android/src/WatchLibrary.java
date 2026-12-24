@@ -3,7 +3,7 @@ package org.dotabyss.player;
 import android.content.Context;
 import android.content.SharedPreferences;
 
-/** Per-scene metadata survives rotation of the two unpacked directories. */
+/** Per-scene metadata survives deletion of offline files. */
 final class WatchLibrary {
     private final SharedPreferences prefs;
 

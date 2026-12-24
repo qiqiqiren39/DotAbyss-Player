@@ -147,7 +147,37 @@ final class Importer {
         return requested;
     }
 
+    // Shared outputs are immutable. Keep only references to committed directories.
+    static final class SharedFiles {
+        private final Map<String,File> sources=new HashMap<>();
+
+        void remember(File folder,Map<String,String> available,Set<String> requested){
+            sources.values().removeIf(folder::equals);
+            for(String key:requested)if(available.containsKey(key))
+                sources.put(key+":"+available.get(key),folder);
+        }
+
+        boolean link(File dir,String key,String hash,String suffix)throws IOException{
+            File source=sources.get(key+":"+hash);
+            if(source==null)return false;
+            File main=new File(source,key+suffix),extra=new File(source,key+".resS");
+            if(main.length()==0)return false;
+            Path target=new File(dir,main.getName()).toPath();
+            boolean linked=false;
+            try{
+                Files.createLink(target,main.toPath());
+                linked=true;
+                if(extra.isFile())Files.createLink(new File(dir,extra.getName()).toPath(),extra.toPath());
+                return true;
+            }catch(IOException|UnsupportedOperationException e){
+                if(linked)Files.delete(target);
+                return false;
+            }
+        }
+    }
+
     interface Progress {
+        default SharedFiles sharedFiles(){return null;}
         void update(String phase,int completed,int total)throws InterruptedIOException;
         default void beforePublish()throws InterruptedIOException{}
     }
@@ -160,6 +190,13 @@ final class Importer {
             String hash=shared.get(key);
             if(hash==null || dir.getUsableSpace()<(256L<<20))continue;
             try{
+                String suffix=key.startsWith("charastand")?".bundle":key.startsWith("bgm")?".awb":
+                    key.startsWith("se")?".acb":".tex";
+                SharedFiles files=progress.sharedFiles();
+                if(files!=null&&files.link(dir,key,hash,suffix)){
+                    imported++;
+                    continue;
+                }
                 byte[] bundle=source.bundle(scene.source,hash);
                 if(key.startsWith("charastand")){
                     Files.write(new File(dir,key+".bundle").toPath(),bundle);
@@ -175,8 +212,6 @@ final class Importer {
                         if(type==-1)save(dir,key+".resS",b,0,b.limit());
                     }
                 });
-                String suffix=key.startsWith("charastand")?".bundle":key.startsWith("bgm")?".awb":
-                    key.startsWith("se")?".acb":".tex";
                 if(new File(dir,key+suffix).length()>0)imported++;
             }catch(IOException|RuntimeException e){
                 for(String suffix:new String[]{".bundle",".awb",".acb",".tex",".resS"})
@@ -186,20 +221,8 @@ final class Importer {
         return imported;
     }
 
-    static void clearOffline(File home,boolean all)throws IOException{
-        synchronized(importLock){clearLocked(home,all);}
-    }
-    private static synchronized void clearLocked(File home,boolean all)throws IOException{
-        clean(new File(home,"previous"));
-        if(all){
-            clean(new File(home,"pending"));
-            clean(new File(home,"replaced"));
-            clean(new File(home,"current"));
-        }
-    }
-
     // Only record dependencies used by this script. A new unrelated download
-    // should not invalidate either offline slot.
+    // should not invalidate this story.
     static List<String> manifest(Scene scene,Map<String,String> shared,File dir)throws IOException{
         List<String> lines=new ArrayList<>();
         lines.add("v1 "+scene.source+" "+scene.id);
@@ -231,18 +254,7 @@ final class Importer {
     }
 
     // Activity recreation can briefly leave two workers alive.
-    private static final Object importLock=new Object();
-    static void recover(File home)throws IOException{
-        synchronized(importLock){recoverLocked(home);}
-    }
-    private static synchronized void recoverLocked(File home)throws IOException{
-        File dir=new File(home,"pending"),current=new File(home,"current"),old=new File(home,"previous");
-        clean(dir);
-        File replaced=new File(home,"replaced");
-        if(!current.exists() && replaced.exists())Files.move(replaced.toPath(),current.toPath());
-        else clean(replaced);
-        if(!current.exists() && old.exists())Files.move(old.toPath(),current.toPath());
-    }
+    static final Object importLock=new Object();
 
     String extract(Scene s,File home)throws IOException{
         return extract(s,home,(phase,index,total)->{});
@@ -253,8 +265,8 @@ final class Importer {
     }
 
     private String extractLocked(Scene s,File home,Progress progress)throws IOException{
-        recoverLocked(home);
-        File dir=new File(home,"pending"),current=new File(home,"current"),old=new File(home,"previous");
+        OfflineStore.recover(home);
+        File dir=new File(home,"pending");
         if(home.getUsableSpace()<512L<<20)throw new IOException("空间不足，至少预留 512 MiB");
         if(!dir.mkdir())throw new IOException("无法创建临时目录");
         int[] clips={0}, textures={0};
@@ -295,10 +307,14 @@ final class Importer {
             Files.write(new File(dir,"info.txt").toPath(),(summary+"\n"+s.source).getBytes(StandardCharsets.UTF_8));
             Map<String,String> available=extras.getOrDefault(s.source,Collections.emptyMap());
             // A partially failed optional import should be retried next time.
-            if(shared==requested.stream().filter(available::containsKey).count())
+            boolean complete=shared==requested.stream().filter(available::containsKey).count();
+            if(!complete&&progress.sharedFiles()!=null)throw new IOException("公共资源读取失败");
+            if(complete)
                 Files.write(new File(dir,"manifest.txt").toPath(),manifest(s,available,dir));
             progress.beforePublish();
-            publish(dir,current,old,s.id);
+            OfflineStore.publish(home,s.id);
+            if(progress.sharedFiles()!=null)
+                progress.sharedFiles().remember(OfflineStore.folder(home,s.id),available,requested);
             return summary;
         }finally{clean(dir);}
     }
@@ -306,23 +322,6 @@ final class Importer {
     private static boolean contains(File folder,String id)throws IOException{
         File info=new File(folder,"info.txt");
         return info.isFile()&&new String(Files.readAllBytes(info.toPath()),StandardCharsets.UTF_8).startsWith(id+" ");
-    }
-
-    // Only serialize the final directory swap and subtitle writes, never network or unpacking.
-    static synchronized void publish(File dir,File current,File old,String id)throws IOException{
-        boolean refresh=contains(current,id);
-        boolean revisit=!refresh&&contains(old,id);
-        if(refresh||revisit){
-            File cache=new File(refresh?current:old,"upstream.json");
-            if(cache.isFile()&&cache.length()<=1024*1024)
-                Files.copy(cache.toPath(),new File(dir,"upstream.json").toPath());
-        }
-        if(refresh)old=new File(current.getParentFile(),"replaced");
-        clean(old);
-        if(current.exists())Files.move(current.toPath(),old.toPath());
-        try{Files.move(dir.toPath(),current.toPath());}
-        catch(IOException e){if(old.exists())Files.move(old.toPath(),current.toPath());throw e;}
-        if(refresh)clean(old);
     }
 
     static synchronized void storeTranslation(File folder,String id,byte[] bytes)throws IOException{

@@ -36,6 +36,14 @@ final class Chapters extends BaseAdapter {
         return info.optString("cn").contains(query)||info.optString("ja").contains(query);
     }
 
+    String title(String id){
+        String role=id.substring(0,6);
+        JSONObject info=names.optJSONObject(role);
+        String name=info==null?role:info.optString("cn","");
+        if(name.isEmpty())name=info.optString("ja",role);
+        return name;
+    }
+
     private volatile int generation;
     void clear(){
         generation++;
@@ -83,17 +91,15 @@ final class Chapters extends BaseAdapter {
         Row row=recycled==null?new Row():(Row)recycled;
         List<Importer.Scene> parts=getItem(i);
         Importer.Scene first=parts.get(0);
-        String chapter=key(first),role=chapter.substring(0,6);
-        JSONObject info=names.optJSONObject(role);
-        String name=info==null?role:info.optString("cn","");
-        if(name.isEmpty())name=info.optString("ja",role);
-        row.title.setText(name+" · "+chapter);
+        String chapter=key(first);
+        row.title.setText(title(first.id)+" · "+chapter);
         row.buttons.removeAllViews();
         for(Importer.Scene s:parts){
             Button b=new Button(owner,null,android.R.attr.borderlessButtonStyle);
             String label=s.live()?"Live2D":"第"+s.id.charAt(10)+"段";
             String progress=owner.library.progress(s.id);
             boolean starred=owner.library.starred(s.id);
+            if(owner.saved(s.id))label="✓ "+label;
             b.setText((starred?"★ ":"")+label+(progress.isEmpty()?"":"\n"+progress));
             b.setMaxLines(2);
             b.setContentDescription(s.id+" "+label+" "+progress+(starred?" 已收藏":"")+"，长按切换收藏");

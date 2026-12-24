@@ -3,27 +3,35 @@ package org.dotabyss.player;
 import android.app.AlertDialog;
 import android.util.Log;
 import java.io.*;
+import java.util.*;
+import android.view.WindowManager;
 
-final class ImportTask implements Importer.Progress {
+final class ImportTask implements Importer.Progress,BatchImport.Job {
     private final Main owner;
     private final Importer importer;
-    private final Importer.Scene scene;
+    private final List<Importer.Scene> scenes;
+    private final boolean batch;
+    private final Importer.SharedFiles shared=new Importer.SharedFiles();
+    public Importer.SharedFiles sharedFiles(){return batch?shared:null;}
+    private String prefix="";
     private final AlertDialog dialog;
     private volatile boolean cancelled;
     private boolean committing;
 
-    ImportTask(Main owner,Importer importer,Importer.Scene scene){
+    ImportTask(Main owner,Importer importer,List<Importer.Scene> scenes,boolean batch){
         this.owner=owner;
         this.importer=importer;
-        this.scene=scene;
-        dialog=new AlertDialog.Builder(owner).setTitle("导入 "+scene.id)
+        this.scenes=new ArrayList<>(scenes);
+        this.batch=batch;
+        dialog=new AlertDialog.Builder(owner).setTitle(batch?"导入全部 CG · "+scenes.size()+" 条":"导入 "+scenes.get(0).id)
             .setMessage("核对离线资源…").setCancelable(false)
             .setNegativeButton("取消",null).create();
     }
 
     void start(){
-        owner.busy("正在核对 "+scene.id);
+        owner.busy("正在导入离线库…");
         dialog.show();
+        if(batch)dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener(v->{
             cancel();
             v.setEnabled(false);
@@ -33,7 +41,7 @@ final class ImportTask implements Importer.Progress {
     }
 
     private synchronized void cancel(){
-        if(!committing)cancelled=true;
+        if(batch||!committing)cancelled=true;
     }
 
     void close(){
@@ -43,9 +51,10 @@ final class ImportTask implements Importer.Progress {
 
     public synchronized void update(String phase,int index,int total)throws InterruptedIOException{
         if(cancelled)throw new InterruptedIOException();
+        String title=prefix;
         owner.runOnUiThread(()->{
             if(!dialog.isShowing()||cancelled)return;
-            dialog.setMessage(total==0?phase+"…":phase+"   "+(index+1)+" / "+total);
+            dialog.setMessage(title+(total==0?phase+"…":phase+"   "+(index+1)+" / "+total));
         });
     }
 
@@ -54,25 +63,46 @@ final class ImportTask implements Importer.Progress {
         committing=true;
     }
 
-    private void run(){
+    public boolean cancelled(){return cancelled;}
+    public long free(){return owner.getFilesDir().getUsableSpace();}
+    public boolean save(Importer.Scene scene,int number)throws IOException{
         File home=owner.getFilesDir();
+        if(batch)prefix=number+" / "+scenes.size()+"   "+scene.id+"\n";
+        update("核对本地文件",0,0);
+        if(importer.matches(scene,OfflineStore.folder(home,scene.id)))return false;
+        importer.extract(scene,home,this);
+        return true;
+    }
+
+    private void run(){
+        if(batch){
+            BatchImport result=new BatchImport();
+            result.run(scenes,this);
+            finish(result.summary(scenes.size()),false,result);
+            return;
+        }
+        Importer.Scene scene=scenes.get(0);
         try{
-            if(cancelled)throw new InterruptedIOException();
-            if(importer.matches(scene,new File(home,"current")))finish("复用当前解包 "+scene.id,false,true);
-            else if(importer.matches(scene,new File(home,"previous")))finish("复用上次解包 "+scene.id,true,true);
-            else finish("已导入  "+importer.extract(scene,home,this),false,true);
+            boolean added=save(scene,1);
+            finish((added?"已保存 ":"复用离线剧情 ")+scene.id,true,null);
         }catch(Exception e){
             if(!cancelled)Log.w("AbyssImport","导入失败",e);
-            finish(home.getUsableSpace()<(512L<<20)?"空间不足，请至少预留 512 MiB":"解包失败，请重新扫描",false,false);
+            finish(free()<(512L<<20)?"空间不足，请至少预留 512 MiB":"解包失败，请重新扫描",false,null);
         }
     }
 
-    private void finish(String message,boolean previous,boolean success){
+    private void finish(String message,boolean success,BatchImport result){
         owner.runOnUiThread(()->{
             if(owner.isDestroyed()||owner.isFinishing())return;
             boolean visible=owner.isResumedForImport();
             dialog.dismiss();
-            owner.importFinished(cancelled?"已取消导入":message,previous,success&&!cancelled&&visible);
+            owner.importFinished(!batch&&cancelled?"已取消导入":message,scenes.get(0).id,success&&!cancelled&&visible);
+            if(result==null)return;
+            AlertDialog.Builder summary=new AlertDialog.Builder(owner).setTitle(message)
+                .setPositiveButton("打开离线库",(d,w)->owner.openOffline()).setNegativeButton("关闭",null);
+            if(!result.failed.isEmpty())summary.setItems(result.failed.toArray(new String[0]),null);
+            else summary.setMessage("再次导入会跳过已保存且未变化的剧情。");
+            summary.show();
         });
     }
 }

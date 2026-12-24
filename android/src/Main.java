@@ -35,21 +35,42 @@ public final class Main extends Activity {
     Button pair;
     private final Button[] recent=new Button[2];
 
-    private void play(boolean previous){
-        startActivity(new Intent(this,Player.class).putExtra("previous",previous));
+    private Button offline,importAll;
+    private List<String> saved=new ArrayList<>();
+    void play(String id){
+        if(manage.isEnabled())
+            startActivity(new Intent(this,Player.class).putExtra("storyId",id));
     }
     private void refreshRecent(){
+        saved.sort(Comparator.comparingLong((String id)->library.watched(id)).reversed());
+        offline.setText("离线库 · "+saved.size()+" 条    播放 / 删除");
         for(int i=0;i<recent.length;i++){
-            File info=new File(getFilesDir(),(i==0?"current":"previous")+"/info.txt");
-            recent[i].setVisibility(View.GONE);
-            if(!info.isFile())continue;
-            try(BufferedReader reader=new BufferedReader(new FileReader(info))){
-                String id=reader.readLine().split(" ")[0];
-                recent[i].setText((library.starred(id)?"★ ":"")+(i==0?"继续播放   ":"上次剧情   ")+id+"  "+library.progress(id));
-                recent[i].setVisibility(View.VISIBLE);
-            }catch(IOException ignored){}
+            recent[i].setVisibility(currentScenes.isEmpty()&&i<saved.size()?View.VISIBLE:View.GONE);
+            if(i>=saved.size())continue;
+            String id=saved.get(i);
+            recent[i].setText((library.starred(id)?"★ ":"")+(i==0?"继续播放   ":"上次剧情   ")+id+"  "+library.progress(id));
+            recent[i].setOnClickListener(v->play(id));
         }
     }
+    private void reloadSaved(){
+        worker.execute(()->{
+            try{
+                OfflineStore.recover(getFilesDir());
+                List<String> ids=OfflineStore.ids(getFilesDir());
+                runOnUiThread(()->{
+                    if(isDestroyed())return;
+                    saved=ids;
+                    refreshRecent();
+                    chapters.notifyDataSetChanged();
+                });
+            }catch(IOException e){
+                runOnUiThread(()->Toast.makeText(this,"离线库读取失败",Toast.LENGTH_SHORT).show());
+            }
+        });
+    }
+    boolean saved(String id){return saved.contains(id);}
+    boolean manageEnabled(){return manage.isEnabled();}
+    void openOffline(){new OfflineDialog(this,chapters).open();}
     private LocalDiscovery discovery;
     private SharedPreferences prefs;
     private static final int PAIR = 1, SCAN = 2;
@@ -131,7 +152,7 @@ public final class Main extends Activity {
         android.util.Log.w("AbyssImport",reason+" "+Arrays.toString(e.getStackTrace()));
         message(msg+"（"+reason+"）");
     }
-    void busy(String msg){manage.setEnabled(false);search.setEnabled(false);category.setEnabled(false);onlyLive.setEnabled(false);sources.setEnabled(false);scan.setEnabled(false);pair.setEnabled(false);status.setText(msg);}
+    void busy(String msg){offline.setEnabled(false);importAll.setEnabled(false);manage.setEnabled(false);search.setEnabled(false);category.setEnabled(false);onlyLive.setEnabled(false);sources.setEnabled(false);scan.setEnabled(false);pair.setEnabled(false);status.setText(msg);}
     int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
     TextView label(String s,int size){
         TextView t=new TextView(this);t.setText(s);t.setTextSize(size);
@@ -139,7 +160,7 @@ public final class Main extends Activity {
     }
     void message(String text){
         android.util.Log.i("AbyssImport",text);
-        runOnUiThread(()->{status.setText(text);manage.setEnabled(true);search.setEnabled(true);category.setEnabled(true);onlyLive.setEnabled(true);sources.setEnabled(true);scan.setEnabled(true);pair.setEnabled(true);});
+        runOnUiThread(()->{status.setText(text);offline.setEnabled(true);importAll.setEnabled(true);manage.setEnabled(true);search.setEnabled(true);category.setEnabled(true);onlyLive.setEnabled(true);sources.setEnabled(true);scan.setEnabled(true);pair.setEnabled(true);});
     }
     public void onCreate(Bundle b){
         super.onCreate(b);
@@ -154,19 +175,16 @@ public final class Main extends Activity {
             return w;
         });
         root.addView(label("深渊放映室",27));
-        root.addView(label("本地资源  /  点剧情即可导入播放，离线保留最近两条",14));
+        root.addView(label("扫描后可一键导入全部 CG，离线播放无需连接游戏",14));
+        offline=new Button(this);
+        offline.setOnClickListener(v->openOffline());
+        root.addView(offline);
         for(int i=0;i<recent.length;i++){
-            boolean previous=i==1;
             recent[i]=new Button(this);
-            recent[i].setOnClickListener(v->{if(scan.isEnabled())play(previous);});
+            recent[i].setVisibility(View.GONE);
             root.addView(recent[i]);
         }
-        worker.execute(()->{
-            try{
-                Importer.recover(getFilesDir());
-                runOnUiThread(()->{if(!isDestroyed())refreshRecent();});
-            }catch(IOException e){android.util.Log.w("AbyssImport","离线缓存恢复失败",e);}
-        });
+        reloadSaved();
         pair=new Button(this);pair.setText("首次配对");pair.setOnClickListener(v->begin(PAIR));
         manage=new Button(this);manage.setText("资源管理");
         manage.setOnClickListener(v->new ResourcesDialog(this,reports).open());
@@ -180,6 +198,9 @@ public final class Main extends Activity {
         sources=new Spinner(this);
         sources.setVisibility(View.GONE);
         root.addView(sources,new LinearLayout.LayoutParams(-1,dp(48)));
+        importAll=new Button(this);
+        importAll.setVisibility(View.GONE);
+        root.addView(importAll);
         filters=new LinearLayout(this);
         filters.setVisibility(View.GONE);
         filters.setGravity(Gravity.CENTER_VERTICAL);
@@ -234,7 +255,7 @@ public final class Main extends Activity {
                 new LinearLayout.LayoutParams(-1,0,1));
         });
         setContentView(page);
-        if(Build.VERSION.SDK_INT<30){busy("无线调试需要 Android 11 或更高版本");manage.setEnabled(true);return;}
+        if(Build.VERSION.SDK_INT<30){busy("无线调试需要 Android 11 或更高版本");offline.setEnabled(true);importAll.setEnabled(true);manage.setEnabled(true);return;}
         worker.execute(()->{
             try{adb=new Wireless();android.util.Log.i("AbyssImport","Local key ready");}
             catch(Exception|LinkageError e){error("无法初始化无线配对",e);}
@@ -249,10 +270,12 @@ public final class Main extends Activity {
     void load(int n){
         busy("正在连接本机并匹配剧情…");chapters.clear();
         sources.setVisibility(View.GONE);
+        importAll.setVisibility(View.GONE);
         sources.setOnItemSelectedListener(null);
         sources.setAdapter(null);
         filters.setVisibility(View.GONE);
         currentScenes=Collections.emptyList();
+        refreshRecent();
         reports=Collections.emptyMap();
         worker.execute(()->{
             try{
@@ -288,11 +311,15 @@ public final class Main extends Activity {
                 String name=names.get(index);
                 prefs.edit().putString("lastSource",name).apply();
                 currentScenes=groups.get(name);
+                refreshRecent();
+                importAll.setText("一键导入全部 CG · "+currentScenes.size()+" 条");
+                importAll.setVisibility(currentScenes.isEmpty()?View.GONE:View.VISIBLE);
+                importAll.setOnClickListener(button->startImport(importer,currentScenes,true));
                 filterScenes();
             }
         });
         int selected=Math.max(0,names.indexOf(prefs.getString("lastSource","")));
-        chapters.select=s->importScene(importer,s);
+        chapters.select=s->startImport(importer,Collections.singletonList(s),false);
         rows.setAdapter(chapters);
         sources.setAdapter(adapter);
         sources.setSelection(selected);
@@ -363,22 +390,26 @@ public final class Main extends Activity {
         chapters.update(currentScenes,matches,recentMode);
         if(reset||recentMode)rows.setSelection(0);
     }
-    void clearOffline(boolean all){
+    void deleteOffline(List<String> ids){
         if(!manage.isEnabled())return;
-        manage.setEnabled(false);
+        offline.setEnabled(false);
+        importAll.setEnabled(false);manage.setEnabled(false);
         scan.setEnabled(false);
         pair.setEnabled(false);
         worker.execute(()->{
             String result;
             try{
-                Importer.clearOffline(getFilesDir(),all);
-                result="已清理离线解包";
-            }catch(IOException e){result="未能完全清理，请检查存储后重试";}
+                OfflineStore.delete(getFilesDir(),ids);
+                result="已删除 "+ids.size()+" 条离线剧情";
+            }catch(IOException e){result="删除未完成，请检查存储后重试";}
             String notice=result;
             runOnUiThread(()->{
                 if(isDestroyed()||isFinishing())return;
+                saved.removeAll(ids);
                 refreshRecent();
-                manage.setEnabled(true);
+                reloadSaved();
+                offline.setEnabled(true);
+                importAll.setEnabled(true);manage.setEnabled(true);
                 scan.setEnabled(Build.VERSION.SDK_INT>=30);
                 pair.setEnabled(Build.VERSION.SDK_INT>=30);
                 Toast.makeText(this,notice,Toast.LENGTH_SHORT).show();
@@ -386,16 +417,16 @@ public final class Main extends Activity {
         });
     }
     private ImportTask activeImport;
-    private void importScene(Importer importer,Importer.Scene s){
+    private void startImport(Importer importer,List<Importer.Scene> scenes,boolean batch){
         if(!scan.isEnabled()||activeImport!=null)return;
-        activeImport=new ImportTask(this,importer,s);
+        activeImport=new ImportTask(this,importer,scenes,batch);
         activeImport.start();
     }
-    void importFinished(String text,boolean previous,boolean autoplay){
+    void importFinished(String text,String id,boolean autoplay){
         activeImport=null;
-        refreshRecent();
+        reloadSaved();
         message(text);
-        if(autoplay)play(previous);
+        if(autoplay)play(id);
     }
     public void onDestroy(){
         if(activeImport!=null)activeImport.close();

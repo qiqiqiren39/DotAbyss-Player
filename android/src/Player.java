@@ -155,7 +155,9 @@ public final class Player extends Activity {
     @Override public void onCreate(Bundle state){
         super.onCreate(state);
         library=new WatchLibrary(this);
-        home=new File(getFilesDir(),getIntent().getBooleanExtra("previous",false)?"previous":"current");
+        String storyId=getIntent().getStringExtra("storyId");
+        if(storyId==null){finish();return;}
+        home=OfflineStore.folder(getFilesDir(),storyId);
         settings=new PlaybackSettings(this,this::applySettings);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         FrameLayout frame=new FrameLayout(this);
