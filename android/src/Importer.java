@@ -122,10 +122,7 @@ final class Importer {
         if(entries!=null)for(File f:entries)Files.delete(f.toPath());
         Files.deleteIfExists(folder.toPath());
     }
-    private int optional(Scene scene,File dir,File script)throws IOException{
-        Map<String,String> shared=extras.get(scene.source);
-        if(shared==null)return 0;
-        int imported=0;
+    private static Set<String> dependencies(File script)throws IOException{
         Set<String> requested=new LinkedHashSet<>();
         for(String row:Files.readAllLines(script.toPath())){
             String[] fields=row.trim().split(",",7);
@@ -147,7 +144,19 @@ final class Importer {
             if(fields.length>=4 && fields[0].toLowerCase(Locale.ROOT).matches("(?:async)?seplayingame"))
                 requested.add(fields[3].isEmpty()?fields[2]:fields[3]);
         }
+        return requested;
+    }
+
+    interface Progress {
+        void update(String phase,int completed,int total)throws InterruptedIOException;
+        default void beforePublish()throws InterruptedIOException{}
+    }
+
+    private int optional(Scene scene,File dir,Set<String> requested,Progress progress)throws IOException{
+        Map<String,String> shared=extras.getOrDefault(scene.source,Collections.emptyMap());
+        int imported=0,index=0;
         for(String key:requested){
+            progress.update("公共资源",index++,requested.size());
             String hash=shared.get(key);
             if(hash==null || dir.getUsableSpace()<(256L<<20))continue;
             try{
@@ -177,7 +186,10 @@ final class Importer {
         return imported;
     }
 
-    static synchronized void clearOffline(File home,boolean all)throws IOException{
+    static void clearOffline(File home,boolean all)throws IOException{
+        synchronized(importLock){clearLocked(home,all);}
+    }
+    private static synchronized void clearLocked(File home,boolean all)throws IOException{
         clean(new File(home,"previous"));
         if(all){
             clean(new File(home,"pending"));
@@ -186,18 +198,70 @@ final class Importer {
         }
     }
 
-    String extract(Scene s,File home) throws IOException {
+    // Only record dependencies used by this script. A new unrelated download
+    // should not invalidate either offline slot.
+    static List<String> manifest(Scene scene,Map<String,String> shared,File dir)throws IOException{
+        List<String> lines=new ArrayList<>();
+        lines.add("v1 "+scene.source+" "+scene.id);
+        scene.parts.forEach((key,value)->lines.add(key+" "+value));
+        for(String key:dependencies(new File(dir,"story.txt")))
+            lines.add("shared "+key+" "+shared.get(key));
+        File[] files=dir.listFiles();
+        if(files==null)throw new IOException("无法读取解包目录");
+        Arrays.sort(files);
+        for(File file:files){
+            String name=file.getName();
+            if(name.equals("manifest.txt")||name.equals("upstream.json")||name.equals("upstream.tmp"))continue;
+            lines.add("file "+name+" "+file.length());
+        }
+        return lines;
+    }
+
+    boolean matches(Scene scene,File dir){
+        File marker=new File(dir,"manifest.txt");
+        try{
+            if(!marker.isFile()||!contains(dir,scene.id))return false;
+            Map<String,String> shared=extras.getOrDefault(scene.source,Collections.emptyMap());
+            if(!Files.readAllLines(marker.toPath()).equals(manifest(scene,shared,dir)))return false;
+            byte[] translation=source.translation(scene.source,scene.id);
+            File local=new File(dir,"zh.json");
+            return translation==null?!local.exists():local.length()==translation.length&&
+                local.isFile()&&Arrays.equals(translation,Files.readAllBytes(local.toPath()));
+        }catch(IOException e){return false;}
+    }
+
+    // Activity recreation can briefly leave two workers alive.
+    private static final Object importLock=new Object();
+    static void recover(File home)throws IOException{
+        synchronized(importLock){recoverLocked(home);}
+    }
+    private static synchronized void recoverLocked(File home)throws IOException{
         File dir=new File(home,"pending"),current=new File(home,"current"),old=new File(home,"previous");
         clean(dir);
         File replaced=new File(home,"replaced");
         if(!current.exists() && replaced.exists())Files.move(replaced.toPath(),current.toPath());
         else clean(replaced);
         if(!current.exists() && old.exists())Files.move(old.toPath(),current.toPath());
+    }
+
+    String extract(Scene s,File home)throws IOException{
+        return extract(s,home,(phase,index,total)->{});
+    }
+
+    String extract(Scene s,File home,Progress progress)throws IOException{
+        synchronized(importLock){return extractLocked(s,home,progress);}
+    }
+
+    private String extractLocked(Scene s,File home,Progress progress)throws IOException{
+        recoverLocked(home);
+        File dir=new File(home,"pending"),current=new File(home,"current"),old=new File(home,"previous");
         if(home.getUsableSpace()<512L<<20)throw new IOException("空间不足，至少预留 512 MiB");
         if(!dir.mkdir())throw new IOException("无法创建临时目录");
         int[] clips={0}, textures={0};
         try {
+            int index=0;
             for(Map.Entry<String,String> entry:s.parts.entrySet()){
+                progress.update("剧情包",index++,s.parts.size());
                 String key=entry.getKey(),hash=entry.getValue();
                 byte[] bundle=source.bundle(s.source,hash);
                 UnityBundle.unpack(bundle,(type,b)->{
@@ -220,13 +284,20 @@ final class Importer {
             UnityBundle.check(script.length()>0);
             if(s.live())UnityBundle.check(new File(dir,"model.moc3").length()>0 && new File(dir,"prefab.resS").length()>0);
             for(String k:new String[]{"voice","bgv"})if(s.parts.containsKey(k))UnityBundle.check(new File(dir,k+".acb").length()>0);
-            int shared=optional(s,dir,script);
+            Set<String> requested=dependencies(script);
+            int shared=optional(s,dir,requested,progress);
+            progress.update("核对字幕",0,0);
             byte[] translation=null;
             try{translation=source.translation(s.source,s.id);}catch(IOException ignored){}
             if(translation!=null)Files.write(new File(dir,"zh.json").toPath(),translation);
             String summary=s.id+" · "+s.parts.size()+" 个剧情包 · "+shared+" 个公共资源"+(translation!=null?" · 中文":"")
                 +(s.live()?" · "+clips[0]+" 段内嵌动作 · "+textures[0]+" 张纹理":"");
             Files.write(new File(dir,"info.txt").toPath(),(summary+"\n"+s.source).getBytes(StandardCharsets.UTF_8));
+            Map<String,String> available=extras.getOrDefault(s.source,Collections.emptyMap());
+            // A partially failed optional import should be retried next time.
+            if(shared==requested.stream().filter(available::containsKey).count())
+                Files.write(new File(dir,"manifest.txt").toPath(),manifest(s,available,dir));
+            progress.beforePublish();
             publish(dir,current,old,s.id);
             return summary;
         }finally{clean(dir);}

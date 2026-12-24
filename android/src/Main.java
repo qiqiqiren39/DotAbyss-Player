@@ -161,7 +161,12 @@ public final class Main extends Activity {
             recent[i].setOnClickListener(v->{if(scan.isEnabled())play(previous);});
             root.addView(recent[i]);
         }
-        refreshRecent();
+        worker.execute(()->{
+            try{
+                Importer.recover(getFilesDir());
+                runOnUiThread(()->{if(!isDestroyed())refreshRecent();});
+            }catch(IOException e){android.util.Log.w("AbyssImport","离线缓存恢复失败",e);}
+        });
         pair=new Button(this);pair.setText("首次配对");pair.setOnClickListener(v->begin(PAIR));
         manage=new Button(this);manage.setText("资源管理");
         manage.setOnClickListener(v->new ResourcesDialog(this,reports).open());
@@ -314,8 +319,15 @@ public final class Main extends Activity {
         dialog.show();
         input.requestFocus();
     }
+    private boolean resumed;
+    boolean isResumedForImport(){return resumed;}
+    @Override protected void onPause(){
+        resumed=false;
+        super.onPause();
+    }
     @Override protected void onResume(){
         super.onResume();
+        resumed=true;
         refreshRecent();
         if(!currentScenes.isEmpty()&&scan.isEnabled())filterScenes(false);
     }
@@ -373,23 +385,20 @@ public final class Main extends Activity {
             });
         });
     }
+    private ImportTask activeImport;
     private void importScene(Importer importer,Importer.Scene s){
-        if(!scan.isEnabled())return;
-        busy("正在解包 "+s.id);
-        worker.execute(()->{
-            try{
-                String summary=importer.extract(s,getFilesDir());
-                runOnUiThread(()->{
-                    if(isDestroyed()||isFinishing())return;
-                    refreshRecent();
-                    message("已导入  "+summary);
-                    if(hasWindowFocus())play(false);
-                });
-            }
-            catch(Exception e){error("解包失败，请重新扫描",e);}
-        });
+        if(!scan.isEnabled()||activeImport!=null)return;
+        activeImport=new ImportTask(this,importer,s);
+        activeImport.start();
+    }
+    void importFinished(String text,boolean previous,boolean autoplay){
+        activeImport=null;
+        refreshRecent();
+        message(text);
+        if(autoplay)play(previous);
     }
     public void onDestroy(){
+        if(activeImport!=null)activeImport.close();
         chapters.clear();
         if(discovery!=null)discovery.close();
         worker.execute(()->{try{if(adb!=null)adb.close();}catch(Exception ignored){}});
