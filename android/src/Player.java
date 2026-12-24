@@ -93,13 +93,22 @@ public final class Player extends Activity {
     private File home;
 
 
-    private void present(Dialogue.Pose pose,boolean animate){
+    private void present(Dialogue.Pose pose,boolean animate,Runnable readyAction){
         sceneView.show(pose.scene,home,worker,animate);
         web.setVisibility(ready&&!failed&&pose.visible?View.VISIBLE:View.INVISIBLE);
-        if(ready&&!failed)stage.show(pose,animate);
-        if(audible&&resumed&&!skipping)soundtrack.show(pose.scene,animate);
-        else soundtrack.stop();
         cast.show(pose.scene,home,worker,animate);
+        // New show() calls replace both callbacks, including on skip or seek.
+        Runnable start=()->{
+            if(isDestroyed()||isFinishing())return;
+            sceneView.startClock();
+            cast.startClock();
+            if(ready&&!failed)stage.show(pose,animate);
+            if(audible&&resumed&&!skipping)soundtrack.show(pose.scene,animate);
+            else soundtrack.stop();
+            if(readyAction!=null)readyAction.run();
+        };
+        if(animate)sceneView.whenReady(()->cast.whenReady(start));
+        else start.run();
     }
     private TextView speaker,text,notice;
     private Button prev,next,auto,sound,framing;
@@ -291,10 +300,12 @@ public final class Player extends Activity {
             if(model)try{stage.prepare();}catch(Exception e){
                 model=false;Log.w("AbyssPlayer","Model: "+e.getClass().getSimpleName());
             }
+            java.util.Map<String,android.graphics.Bitmap> rules=SceneView.readRules(home);
             Subtitles dictionary=new Subtitles(this,home,id);
             boolean available=model;
             runOnUiThread(()->{
                 if(isDestroyed()||isFinishing())return;
+                sceneView.setRules(rules);
                 subtitles=dictionary;
                 subtitles.setPlayer(settings.user());
                 lines=script;
@@ -521,9 +532,8 @@ public final class Player extends Activity {
         next.setText(wait.skippable?"跳过":"等待");
         next.setEnabled(wait.skippable);
         notice.setText(wait.skippable?"轻点跳过":"剧情过渡中");
-        present(wait.pose,true);
+        present(wait.pose,true,()->timer.postDelayed(endWait,wait.ms));
         Log.i("AbyssPlayer","Wait "+wait.ms+" ms before line "+(target+1));
-        sceneView.whenReady(()->timer.postDelayed(endWait,wait.ms));
     }
 
     private void show(int i){show(i,false);}
@@ -549,10 +559,10 @@ public final class Player extends Activity {
         }
         media.stop();
         media.link(ready&&!failed&&line.pose.visible&&line.multi?stage:null);
-        present(line.pose,animate);
-        if(audible && resumed&&!skipping)media.play(line.voice,this,1,()->notice.setText(count+"   ·   该句语音不可用"));
-        else media.stop();
-        schedule();
+        present(line.pose,animate,()->{
+            if(audible && resumed&&!skipping)media.play(line.voice,this,1,()->notice.setText(count+"   ·   该句语音不可用"));
+            schedule();
+        });
     }
 
     private void schedule(){

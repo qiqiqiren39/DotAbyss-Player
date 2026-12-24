@@ -9,9 +9,11 @@ import java.util.*;
 final class Portrait {
     static final class Layout {
         final float x,y,w,h,sx,sy,px,py,angle;
-        final long parent;
+        final long parent,game;
+        EmotionClip.Channels animation;
         Layout(ByteBuffer b){
             int p=b.limit()-24;
+            game=b.getLong(4);
             parent=b.getLong(p-24);
             px=b.getFloat(p+16);py=b.getFloat(p+20);
             angle=(float)Math.toDegrees(2*Math.atan2(b.getFloat(20),b.getFloat(24)));
@@ -44,6 +46,7 @@ final class Portrait {
         Part(Sprite sprite){this.sprite=sprite;}
     }
     final List<Part> parts=new ArrayList<>();
+    int animated;
     Layout body,face,front,emotion,zoom;
     ByteBuffer stream;
     final Map<Long,ByteBuffer> textures=new HashMap<>();
@@ -59,6 +62,7 @@ final class Portrait {
         return copy.slice();
     }
     Portrait(byte[] bundle,boolean effect)throws IOException{
+        List<ByteBuffer> clips=new ArrayList<>();
         Map<Long,Layout> transforms=new HashMap<>();
         Map<Long,Long> images=new LinkedHashMap<>();
         Map<Long,Sprite> byId=new HashMap<>();
@@ -69,6 +73,9 @@ final class Portrait {
         UnityBundle.unpack(bundle,(id,type,b)->{
             switch(type){
                 case -1:stream=b;break;
+                case 74:
+                    if(effect && name(b).toLowerCase(Locale.ROOT).startsWith("emo_"))clips.add(b);
+                    break;
                 case 28:textures.put(id,b);break;
                 case 1:
                     b.position(8+12*b.getInt());
@@ -107,6 +114,9 @@ final class Portrait {
             }
         });
         if(effect){
+            EmotionClip clip=null;
+            if(!clips.isEmpty())try{clip=new EmotionClip(clips.get(0));}
+            catch(IOException|BufferUnderflowException|IndexOutOfBoundsException ignored){/* static fallback */}
             for(Map.Entry<Long,Long> image:images.entrySet()){
                 Sprite sprite=byId.get(image.getValue());
                 if(sprite==null || !textures.containsKey(sprite.texture))continue;
@@ -118,6 +128,14 @@ final class Portrait {
                     node=transforms.get(node.parent);
                 }
                 Collections.reverse(part.path);
+                if(clip!=null){
+                    String path="";
+                    for(Layout item:part.path){
+                        if(item.parent!=0)path+=(path.isEmpty()?"":"/")+objects.get(item.game);
+                        item.animation=clip.channels(path);
+                        if(item.animation!=null)animated++;
+                    }
+                }
                 if(!part.path.isEmpty())parts.add(part);
             }
             parts.sort(Comparator.comparingInt(part->part.path.size()));

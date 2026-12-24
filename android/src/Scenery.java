@@ -13,6 +13,7 @@ final class Scenery {
         Track to(float value,int ms,int delay,String curve){
             return new Track(value,ms+delay==0?null:new Tween(at(0),delay,ms,curve));
         }
+        Track freeze(){return new Track(at(0));}
         Track after(int ms){return tween==null?this:new Track(target,tween.after(ms));}
         float at(long t){return Tween.value(tween,target,t);}
         int end(){return tween==null?0:tween.end();}
@@ -33,6 +34,7 @@ final class Scenery {
         }
         return result;
     }
+    String coverRule="",mixRule="";
     int capture,lineColor,rayCount;
     Dialogue.Motion shake;
     float dx,dy,scaleX=1,scaleY=1;
@@ -41,6 +43,7 @@ final class Scenery {
         x=s.x.after(ms);y=s.y.after(ms);sx=s.sx.after(ms);sy=s.sy.after(ms);
         blur=s.blur.after(ms);
         cameraX=s.cameraX.after(ms);cameraY=s.cameraY.after(ms);zoom=s.zoom.after(ms);
+        coverRule=s.coverRule;mixRule=s.mixRule;
         cover=s.cover.after(ms);color=s.color;fill=s.fill;fromFill=s.fromFill;tint=s.tint.after(ms);
         lineColor=s.lineColor;rayCount=s.rayCount;
         shake=s.shake==null?null:s.shake.after(ms);
@@ -53,8 +56,20 @@ final class Scenery {
             end=Math.max(end,track.end());
         return end;
     }
+    Scenery freeze(){
+        Scenery s=new Scenery(this,0);
+        s.x=x.freeze();s.y=y.freeze();s.sx=sx.freeze();s.sy=sy.freeze();
+        s.cameraX=cameraX.freeze();s.cameraY=cameraY.freeze();s.zoom=zoom.freeze();
+        s.tint=tint.freeze();s.blur=blur.freeze();s.cover=cover.freeze();s.mix=mix.freeze();
+        s.shake=null;
+        return s;
+    }
     Scenery after(int ms){return new Scenery(this,ms);}
 
+    private static String ruleName(String arg){
+        String key=arg.trim().toLowerCase(Locale.ROOT);
+        return key.matches("tra[0-9]{2}")?key:"";
+    }
     private static int time(String[] a,int i){return Math.min(60000,Dialogue.millis(a,i));}
     private static float number(String[] a,int i){
         return Math.max(-16384,Math.min(16384,Dialogue.Actor.number(a[i])));
@@ -74,8 +89,8 @@ final class Scenery {
         switch(cmd){
             case "linework":
                 rayCount=a.length<4||!a[1].equalsIgnoreCase("on")?0:
-                    a[3].equalsIgnoreCase("light")?44:a[3].equalsIgnoreCase("middle")?76:108;
-                lineColor=a.length>2&&a[2].equalsIgnoreCase("white")?0x99ffffff:0x99000000;
+                    a[3].equalsIgnoreCase("light")?700:a[3].equalsIgnoreCase("middle")?500:600;
+                lineColor=a.length>2&&a[2].equalsIgnoreCase("white")?0xccffffff:0xcc000000;
                 break;
             case "shakeallstop":shake=null;break;
             case "shakeall":{
@@ -127,6 +142,7 @@ final class Scenery {
             case "fade":case "transitionfade":{
                 int i=cmd.equals("fade")?1:2;
                 if(a.length<=i+2)break;
+                coverRule=i==1?"":ruleName(a[1]);
                 boolean out=a[i].equalsIgnoreCase("out");
                 color=a[i+1].equalsIgnoreCase("white")?0xffffffff:0xff000000;
                 ms=time(a,i+2);
@@ -143,16 +159,19 @@ final class Scenery {
             case "colorfade":
                 if(a.length<7)break;
                 ms=time(a,1);
+                coverRule="";
                 color=rgb(a,2);
                 cover=new Track(channel(a,5)/255f).to(channel(a,6)/255f,ms,time(a,8),"linear");
                 break;
             case "crossfadeready":case "transitioncrossfadeready":
+                mixRule="";
                 capture++;
                 mix=new Track(0);
                 break;
             case "crossfade":case "transitioncrossfade":{
                 boolean rule=cmd.equals("transitioncrossfade");
                 if(a.length<=(rule?2:1))break;
+                mixRule=rule?ruleName(a[1]):"";
                 if(mix.target!=0)capture++;
                 ms=time(a,rule?2:1);
                 mix=new Track(0).to(1,ms,time(a,rule?4:7),"linear");

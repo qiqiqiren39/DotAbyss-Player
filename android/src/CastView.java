@@ -18,6 +18,24 @@ final class CastView extends View {
     private final ColorFilter dim=new LightingColorFilter(0xff999999,0);
     private long started;
     private int duration;
+    private boolean held;
+    private Runnable onReady;
+    void whenReady(Runnable action){
+        onReady=action;
+        checkReady();
+    }
+    private void checkReady(){
+        if(onReady==null)return;
+        for(String id:pending)if(visible(id))return;
+        Runnable action=onReady;
+        onReady=null;
+        action.run();
+    }
+    void startClock(){
+        started=SystemClock.uptimeMillis();
+        held=false;
+        invalidate();
+    }
     private Collection<Dialogue.Actor> actors=Collections.emptyList();
 
     CastView(Context context){super(context);}
@@ -34,7 +52,8 @@ final class CastView extends View {
         return actor.alpha>0 || (duration>0 && actor.fade!=null && actor.fade.from>0);
     }
     void show(Dialogue.Scene scene,File home,Executor worker,boolean animate){
-        started=SystemClock.uptimeMillis();
+        onReady=null;
+        held=animate;
         duration=0;
         if(animate)for(Dialogue.Actor actor:scene.actors.values())duration=Math.max(duration,actor.end());
         List<Dialogue.Actor> ordered=new ArrayList<>(scene.actors.values());
@@ -58,9 +77,10 @@ final class CastView extends View {
                     pending.remove(id);
                     if(visible(id)){sheets.put(id,sheet);invalidate();}
                     else sheet.images.values().forEach(Bitmap::recycle);
+                    checkReady();
                 });
             }catch(IOException|RuntimeException e){
-                post(()->{pending.remove(id);if(visible(id))sheets.put(id,null);});
+                post(()->{pending.remove(id);if(visible(id))sheets.put(id,null);checkReady();});
                 Log.w("AbyssPlayer","Portrait unavailable "+id,e);
             }
         });
@@ -77,6 +97,7 @@ final class CastView extends View {
         }
         Sheet(File file,boolean effect)throws IOException{
             data=new Portrait(Files.readAllBytes(file.toPath()),effect);
+            if(effect)Log.i("AbyssPlayer","Emotion animated nodes "+data.animated);
             long remaining=(effect?1L:8L)*1024*1024;
             for(Portrait.Sprite sprite:data.sprites.values()){
                 long id=sprite.texture;
@@ -103,7 +124,7 @@ final class CastView extends View {
     }
     @Override protected void onDraw(Canvas canvas){
         float unit=getHeight()/2048f;
-        long t=duration==0?Long.MAX_VALUE:SystemClock.uptimeMillis()-started;
+        long t=duration==0?Long.MAX_VALUE:held?0:SystemClock.uptimeMillis()-started;
         for(Dialogue.Actor entry:actors){
             Dialogue.Actor actor=entry.at(t);
             Sheet sheet=sheets.get(actor.id);
@@ -152,9 +173,10 @@ final class CastView extends View {
             canvas.save();
             canvas.translate(getWidth()/2f+x*unit,getHeight()/2f-y*unit);
             canvas.scale(unit*scale,unit*scale);
-            if(actor.left>0||actor.right>0){
+            float maskL=actor.left.at(t),maskR=actor.right.at(t);
+            if(maskL>0||maskR>0){
                 float half=b.w*Math.abs(b.sx)/2;
-                canvas.clipRect(b.x-half+actor.left,-8192,b.x+half-actor.right,8192);
+                canvas.clipRect(b.x-half+maskL,-8192,b.x+half-maskR,8192);
             }
             canvas.save();
             canvas.translate(b.x,-b.y);
@@ -168,10 +190,11 @@ final class CastView extends View {
             Tween cue=actor.emotion;
             if(cue!=null && t>=cue.start && t<cue.end()){
                 Sheet effect=sheets.get(EMO+cue.kind);
-                if(effect!=null)drawEmotion(canvas,data,effect,cue.fraction(t));
+                if(effect!=null)drawEmotion(canvas,data,effect,(t-cue.start)/1000f,cue.fraction(t));
             }
             canvas.restore();
         }
+        if(held)return;
         if(t<duration)postInvalidateOnAnimation();
         else if(duration>0){
             duration=0;
@@ -179,20 +202,29 @@ final class CastView extends View {
         }
     }
 
-    private void drawEmotion(Canvas canvas,Portrait actor,Sheet effect,float progress){
+    private void drawEmotion(Canvas canvas,Portrait actor,Sheet effect,float seconds,float progress){
         canvas.save();
         if(actor.emotion!=null)canvas.translate(actor.emotion.x,-actor.emotion.y);
         if(actor.zoom!=null)canvas.scale(actor.zoom.sx,actor.zoom.sy);
         int alpha=paint.getAlpha();
-        float opacity=Math.min(1,Math.min(progress*10,(1-progress)*6));
-        paint.setAlpha(Math.round(alpha*opacity));
+        float opacity=effect.data.animated>0?1:Math.min(1,Math.min(progress*10,(1-progress)*6));
         for(Portrait.Part part:effect.data.parts){
+            float visibility=opacity;
             canvas.save();
             for(Portrait.Layout node:part.path){
-                canvas.translate(node.x,-node.y);
-                canvas.rotate(-node.angle);
-                canvas.scale(node.sx,node.sy);
+                EmotionClip.Channels c=node.animation;
+                if(c==null){
+                    canvas.translate(node.x,-node.y);
+                    canvas.rotate(-node.angle);
+                    canvas.scale(node.sx,node.sy);
+                }else{
+                    visibility*=c.opacity(seconds);
+                    canvas.translate(c.x(seconds,node.x),-c.y(seconds,node.y));
+                    canvas.rotate(-c.angle(seconds,node.angle));
+                    canvas.scale(c.sx(seconds,node.sx),c.sy(seconds,node.sy));
+                }
             }
+            paint.setAlpha(Math.round(alpha*Math.max(0,Math.min(1,visibility))));
             Portrait.Layout l=part.path.get(part.path.size()-1);
             float left=-l.w*l.px,top=-l.h*(1-l.py);
             effect.draw(canvas,paint,part.sprite,new RectF(left,top,left+l.w,top+l.h));

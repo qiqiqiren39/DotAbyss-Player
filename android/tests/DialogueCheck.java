@@ -64,6 +64,7 @@ public final class DialogueCheck {
             jump.jumpOffset(Long.MAX_VALUE)!=0 || lines.get(2).pose.scene.actors.get("b").jump!=null)
             throw new AssertionError("Targeted motion through waits and instant seeking");
         checkScenery();
+        checkParallel();
         lines=Dialogue.parse("voice,vc_1_2_3,off\nvoice,vc_1_2_4,on\nmessagetextcenter,,Title\n"
             +"l2dlipsyncmode,off\ncharaload,a,100301000G\nasynccharacolor,a,1,0,255,255,255,CONT,0\n"
             +"wait,0.5\nmessagetextunder,,Narration\nvoice,vc_1_2_5,on\nvoicestop\nmessage,,Next");
@@ -106,6 +107,23 @@ public final class DialogueCheck {
             throw new AssertionError("Overlay scaling, order and opacity");
     }
 
+    private static void checkParallel(){
+        Dialogue line=Dialogue.parse("charaload,a,100301000G\ncharaload,b,100301000G\n"
+            +"asynccharamask,a,100,200,1,CONT,0.2\nasynccharascale,b,3,2,CONT,0\n"
+            +"asynctransitioncrossfade,Tra02,1,CONT,0\nwait,0.7\nasyncstopwait,a\n"
+            +"asyncwait,missing\nasyncwait,a\nasynccharascale,b,1,1,CONT,0\n"
+            +"asyncskipwait,b\nmessage,,Next").get(0);
+        Dialogue.Actor a=line.pose.scene.actors.get("a"),b=line.pose.scene.actors.get("b");
+        Scenery state=line.pose.scene.scenery;
+        if(line.before.size()!=1 || a.left.target!=50 || a.right.target!=100 ||
+            b.scale!=1 || b.end()!=0 || state.mix.end()!=300 || !state.mixRule.equals("tra02"))
+            throw new AssertionError("Stopping a delayed mask must preserve unrelated transition time");
+        Dialogue second=Dialogue.parse("charaload,a,100301000G\nasynccharascale,a,3,2,CONT,0\n"
+            +"wait,1\nasynccharascale,a,1,1,CONT,0\nmessage,,Next").get(0);
+        if(second.pose.scene.actors.get("a").zoom.from!=2)
+            throw new AssertionError("Interrupted scale must start at the displayed value");
+    }
+
     private static void checkScenery(){
         List<Dialogue> lines=Dialogue.parse("bg,abg1\nmessage,,First\n"
             +"asynccrossfadeready,STOP\nwaitorclick,0.2\nbg,abg2\nscale,BACK,,0,1.3,1.3,Set\n"
@@ -122,7 +140,7 @@ public final class DialogueCheck {
             now.x.target!=300 || now.y.target!=-20 || now.sx.target!=1.3f || now.blur.target!=1)
             throw new AssertionError("Background and snapshot across a partial dissolve");
         Scenery out=third.before.get(0).pose.scene.scenery,in=third.before.get(1).pose.scene.scenery;
-        if(out.color!=0xffffffff || out.cover.at(100)!=.5f || in.cover.at(100)!=.75f ||
+        if(!out.coverRule.equals("tra02") || !in.coverRule.equals("tra01") || out.color!=0xffffffff || out.cover.at(100)!=.5f || in.cover.at(100)!=.75f ||
             !third.before.get(0).pose.scene.background.equals("abg2") ||
             !third.before.get(1).pose.scene.background.equals("abg3"))
             throw new AssertionError("Synchronous fades must bracket the scene change");

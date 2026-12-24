@@ -102,7 +102,7 @@ final class Dialogue {
         String face="normal";
         boolean closed,focused=true;
         int priority;
-        float left,right;
+        Scenery.Track left=new Scenery.Track(0),right=new Scenery.Track(0);
         final TreeMap<Integer,List<String>> changes=new TreeMap<>();
         void change(String value){
             if(value.startsWith("pose"))pose=value;
@@ -143,10 +143,23 @@ final class Dialogue {
             for(Tween tween:new Tween[]{horizontal,vertical,zoom,fade,reaction,emotion})
                 if(tween!=null)end=Math.max(end,tween.end());
             end=Math.max(end,height.end());
+            end=Math.max(end,Math.max(left.end(),right.end()));
             for(Scenery.Track value:rgba)end=Math.max(end,value.end());
             return changes.isEmpty()?end:Math.max(end,changes.lastKey());
         }
+        void stop(){
+            x=Tween.value(horizontal,x,0);
+            y=Tween.value(vertical,y,0);
+            scale=Tween.value(zoom,scale,0);
+            alpha=Tween.value(fade,alpha,0);
+            horizontal=vertical=zoom=fade=reaction=emotion=null;
+            jump=shake=null;
+            changes.clear();
+            left=left.freeze();right=right.freeze();height=height.freeze();
+            for(int i=0;i<4;i++)rgba[i]=rgba[i].freeze();
+        }
         void advance(int ms){
+            left=left.after(ms);right=right.after(ms);
             height=height.after(ms);
             for(int i=0;i<4;i++)rgba[i]=rgba[i].after(ms);
             if(!changes.isEmpty()){
@@ -217,18 +230,22 @@ final class Dialogue {
                 case "charafocuson":focused=true;break;
                 case "charafocusout":focused=false;break;
                 case "charamask":
-                    if(a.length>3){left=number(a[2]);right=number(a[3]);}
+                    if(a.length>3){
+                        int ms=Math.min(60000,millis(a,4)),start=Math.min(60000,millis(a,6));
+                        left=left.to(Math.max(0,number(a[2])),ms,start,"linear");
+                        right=right.to(Math.max(0,number(a[3])),ms,start,"linear");
+                    }
                     break;
                 case "charareaction":reaction=Tween.make(0,a,3,arg);break;
                 case "charashow":case "charahide":
-                    fade=Tween.make(alpha,a,2,"linear");
+                    fade=Tween.make(Tween.value(fade,alpha,0),a,2,"linear");
                     alpha=cmd.equals("charashow")?1:0;
                     break;
                 case "charashowalpha":
-                    fade=Tween.make(alpha,a,3,"linear");
+                    fade=Tween.make(Tween.value(fade,alpha,0),a,3,"linear");
                     alpha=Math.max(0,Math.min(1,number(arg)));break;
                 case "charascale":
-                    zoom=Tween.make(scale,a,3,"linear");
+                    zoom=Tween.make(Tween.value(zoom,scale,0),a,3,"linear");
                     scale=Math.max(.05f,Math.min(5,number(arg)));break;
                 case "charamove":
                     if(a.length<5)break;
@@ -236,14 +253,14 @@ final class Dialogue {
                     boolean relative=!arg.equals("set")&&!arg.endsWith("target");
                     switch(a[3].toLowerCase(Locale.ROOT)){
                         case "y":case "charaheight":
-                            vertical=arg.equals("set")?null:Tween.make(y,a,5,arg);
+                            vertical=arg.equals("set")?null:Tween.make(Tween.value(vertical,y,0),a,5,arg);
                             y=(relative?y:0)+v;return;
                         case "leftd":v-=200;break;
                         case "rightd":v+=200;break;
                         case "leftt":v-=300;break;
                         case "rightt":v+=300;break;
                     }
-                    horizontal=arg.equals("set")?null:Tween.make(x,a,5,arg);
+                    horizontal=arg.equals("set")?null:Tween.make(Tween.value(horizontal,x,0),a,5,arg);
                     x=(relative?x:0)+v;
             }
         }
@@ -333,12 +350,12 @@ final class Dialogue {
                         int ms=Math.min(60000,millis(a,3)),delay=Math.min(60000,millis(a,8));
                         float x=Actor.number(a[4]),y=Actor.number(a[5]);
                         if(op.equals("move")){
-                            image.horizontal=new Tween(image.x,delay,ms,curve);
-                            image.vertical=new Tween(image.y,delay,ms,curve);
+                            image.horizontal=new Tween(Tween.value(image.horizontal,image.x,0),delay,ms,curve);
+                            image.vertical=new Tween(Tween.value(image.vertical,image.y,0),delay,ms,curve);
                             image.x=curve.equals("add")?image.x+x:x;
                             image.y=curve.equals("add")?image.y+y:y;
                         }else{
-                            image.zoom=new Tween(image.scale,delay,ms,curve);
+                            image.zoom=new Tween(Tween.value(image.zoom,image.scale,0),delay,ms,curve);
                             image.scale=Math.max(.01f,Math.min(8,x/100));
                             image.height=image.height.to(Math.max(.01f,Math.min(8,y/100)),ms,delay,curve);
                         }
@@ -479,10 +496,10 @@ final class Dialogue {
         switch(command){
             case "move":case "scale":
                 return a.length>2&&a[1].equalsIgnoreCase("subimage")?millis(a,3):ms;
-            case "asyncwait":case "asyncskipwait":case "asyncstopwait":
-                if(a.length>1&&!a[1].isEmpty()){
+            case "asyncwait":
+                if(a.length>1&&!a[1].isEmpty()&&!a[1].equalsIgnoreCase("all")){
                     Actor group=scene.actors.get(a[1]);
-                    if(group!=null)return group.end();
+                    return group==null?0:group.end();
                 }
                 return Math.max(scene.end(),pending.isEmpty()?0:pending.lastKey());
             case "messagetextwindow":case "window":return a.length>2?millis(a,2):500;
@@ -523,11 +540,25 @@ final class Dialogue {
                 continue;
             }
             scene.update(a);
+            boolean skip=command.equals("asyncskipwait"),stop=command.equals("asyncstopwait");
+            if(skip||stop){
+                boolean all=a.length<2||a[1].isEmpty()||a[1].equalsIgnoreCase("all");
+                for(Map.Entry<String,Actor> entry:scene.actors.entrySet()){
+                    if(!all&&!entry.getKey().equals(a[1]))continue;
+                    if(stop)entry.getValue().stop();
+                    else entry.getValue().advance(Integer.MAX_VALUE);
+                }
+                if(all){
+                    scene.scenery=stop?scene.scenery.freeze():scene.scenery.after(Integer.MAX_VALUE);
+                    if(!stop)for(List<String> steps:pending.values())for(String name:steps)apply(state,name);
+                    pending.clear();
+                }
+                continue;
+            }
             int block=Math.min(60000,blocking(command,a,scene,pending));
             if(block>0){
                 Pose pose=interval(state,visible,pending,block,scene);
-                if(!command.equals("asyncskipwait")&&!command.equals("asyncstopwait"))
-                    before.add(new Wait(block,!command.equals("wait"),pose));
+                before.add(new Wait(block,!command.equals("wait"),pose));
             }
             switch(command){
                 case "l2dlipsyncmode":multi=a.length<2||a[1].toLowerCase(Locale.ROOT).matches("multi|on|true|1");break;

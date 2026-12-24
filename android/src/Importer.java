@@ -11,7 +11,7 @@ import java.util.regex.*;
 final class Importer {
     static final Pattern NAME=Pattern.compile("hmr_(\\d{10,11})(?!\\d)[\\w.-]*?_([a-f0-9]{32})\\.bundle");
     private static final Pattern SHARED=Pattern.compile(
-        "(?:_novel_(?:se_)?((?:abg[a-z0-9_]+\\.png|se[0-9]+\\.acb))|(bgm[0-9]+\\.awb|charastand(?:[0-9]{7,9}[gx]?|_prefabs_emo_[a-z]+)\\.prefab))_([a-f0-9]{32})");
+        "(?:_novel_(?:se_|transition_textures_)?((?:tra[0-9]{2}\\.png|abg[a-z0-9_]+\\.png|se[0-9]+\\.acb))|(bgm[0-9]+\\.awb|charastand(?:[0-9]{7,9}[gx]?|_prefabs_emo_[a-z]+)\\.prefab))_([a-f0-9]{32})");
     private final Map<String,Map<String,String>> extras=new HashMap<>();
     private final CacheAccess source;
     Importer(CacheAccess source){this.source=source;}
@@ -104,6 +104,8 @@ final class Importer {
                 requested.add("charastand"+fields[2].toLowerCase(Locale.ROOT));
             if(fields.length>=3 && fields[0].toLowerCase(Locale.ROOT).matches("(?:async)?charaemo"))
                 requested.add("charastand_prefabs_emo_"+fields[2].toLowerCase(Locale.ROOT));
+            if(fields.length>=2 && fields[0].toLowerCase(Locale.ROOT).matches("(?:async)?transition(?:cross)?fade"))
+                requested.add(fields[1].trim().toLowerCase(Locale.ROOT));
             if(fields.length>=2 && fields[0].equalsIgnoreCase("subimage")){
                 String file=fields[1].substring(fields[1].lastIndexOf('/')+1).toLowerCase(Locale.ROOT);
                 if(file.matches("abg[a-z0-9_]+"))requested.add(file);
@@ -130,7 +132,7 @@ final class Importer {
                     if(type==114 && key.startsWith("se")){
                         int pos=find(b,"@UTF");
                         if(pos>=4)save(dir,key+".acb",b,pos,8+b.order(ByteOrder.BIG_ENDIAN).getInt(pos+4));
-                    }else if(key.startsWith("abg")){
+                    }else if(key.startsWith("abg")||key.startsWith("tra")){
                         if(type==28)save(dir,key+".tex",b,0,b.limit());
                         if(type==-1)save(dir,key+".resS",b,0,b.limit());
                     }
