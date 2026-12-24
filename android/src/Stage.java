@@ -66,6 +66,18 @@ final class Stage extends WebViewClient {
 
     void start(){view.loadUrl(BASE+"stage.html");}
 
+    private boolean mosaic;
+    void mosaic(boolean enabled){
+        mosaic=enabled;
+        view.evaluateJavascript("window.mosaic="+enabled,null);
+    }
+    void silence(){view.evaluateJavascript("window.speak?.('',[])",null);}
+    void speak(String cue,int[] envelope){
+        String suffix=cue.substring(cue.lastIndexOf('_')+1);
+        if(suffix.matches("[0-9]+"))
+            view.evaluateJavascript("window.speak?.("+JSONObject.quote(suffix)+","+Arrays.toString(envelope)+")",null);
+    }
+
     private String frameMode="native";
 
     void setFrameMode(String mode){
@@ -75,13 +87,14 @@ final class Stage extends WebViewClient {
 
     @Override public void onPageFinished(WebView v,String url){
         setFrameMode(frameMode);
+        mosaic(mosaic);
     }
 
     void show(Dialogue.Pose line,boolean animate){
         JSONArray steps=new JSONArray();
         if(animate)line.steps.forEach((ms,pose)->steps.put(new JSONArray().put(ms.intValue()).put(new JSONArray(pose))));
         view.evaluateJavascript("window.pose="+new JSONArray(animate||line.steps.isEmpty()?line.motions:line.steps.get(line.steps.lastKey()))+
-            ";window.poseSteps="+steps+";window.playLine?.()",null);
+            ";window.poseSteps="+steps+";window.playLine?.("+animate+","+line.visible+")",null);
     }
 
     @Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest req){return true;}

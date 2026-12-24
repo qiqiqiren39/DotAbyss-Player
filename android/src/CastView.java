@@ -129,14 +129,20 @@ final class CastView extends View {
                 }
             }
             Portrait data=sheet.data;
-            paint.setColorFilter(actor.focused?null:dim);
+            int tint=actor.tint(t);
+            alpha*=actor.rgba[3].at(t);
+            if(tint==0xffffff)paint.setColorFilter(actor.focused?null:dim);
+            else{
+                if(!actor.focused)tint=(tint&0xfefefe)>>1;
+                paint.setColorFilter(new android.graphics.LightingColorFilter(0xff000000|tint,0));
+            }
             paint.setAlpha(Math.round(alpha*255));
             if(data==null){
                 Bitmap image=sheet.images.get(0L);
-                float ratio=scale*Math.max(getWidth()/(float)image.getWidth(),getHeight()/(float)image.getHeight());
-                float w=image.getWidth()*ratio/2,h=image.getHeight()*ratio/2;
+                float ratio=Math.max(getWidth()/(float)image.getWidth(),getHeight()/(float)image.getHeight());
+                float w=image.getWidth()*ratio*scale/2,h=image.getHeight()*ratio*actor.height.at(t)/2;
                 canvas.save();
-                canvas.translate(getWidth()/2f,getHeight()/2f);
+                canvas.translate(getWidth()/2f+x*unit,getHeight()/2f-y*unit);
                 canvas.drawBitmap(image,null,new RectF(-w,-h,w,h),paint);
                 canvas.restore();
                 continue;

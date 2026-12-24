@@ -99,7 +99,7 @@ final class Importer {
         int imported=0;
         Set<String> requested=new LinkedHashSet<>();
         for(String row:Files.readAllLines(script.toPath())){
-            String[] fields=row.trim().split(",",4);
+            String[] fields=row.trim().split(",",7);
             if(fields.length>=3 && fields[0].equalsIgnoreCase("charaload"))
                 requested.add("charastand"+fields[2].toLowerCase(Locale.ROOT));
             if(fields.length>=3 && fields[0].toLowerCase(Locale.ROOT).matches("(?:async)?charaemo"))
@@ -109,8 +109,12 @@ final class Importer {
                 if(file.matches("abg[a-z0-9_]+"))requested.add(file);
             }
             if(fields.length>=2 && fields[0].equalsIgnoreCase("bg"))requested.add(fields[1]);
-            if(fields.length>=3 && fields[0].toLowerCase(Locale.ROOT).matches("bgmplay|(?:async)?seplay"))
+            if(fields.length>=3 && fields[0].toLowerCase(Locale.ROOT).matches("(?:async)?(?:bgmplay|seplay)"))
                 requested.add(fields[2]);
+            if(fields.length>=5 && fields[0].toLowerCase(Locale.ROOT).matches("(?:async)?bgmplayworkunit"))
+                requested.add(fields[4]);
+            if(fields.length>=4 && fields[0].toLowerCase(Locale.ROOT).matches("(?:async)?seplayingame"))
+                requested.add(fields[3].isEmpty()?fields[2]:fields[3]);
         }
         for(String key:requested){
             String hash=shared.get(key);

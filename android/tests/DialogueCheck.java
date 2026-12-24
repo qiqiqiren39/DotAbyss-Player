@@ -64,7 +64,24 @@ public final class DialogueCheck {
             jump.jumpOffset(Long.MAX_VALUE)!=0 || lines.get(2).pose.scene.actors.get("b").jump!=null)
             throw new AssertionError("Targeted motion through waits and instant seeking");
         checkScenery();
+        lines=Dialogue.parse("voice,vc_1_2_3,off\nvoice,vc_1_2_4,on\nmessagetextcenter,,Title\n"
+            +"l2dlipsyncmode,off\ncharaload,a,100301000G\nasynccharacolor,a,1,0,255,255,255,CONT,0\n"
+            +"wait,0.5\nmessagetextunder,,Narration\nvoice,vc_1_2_5,on\nvoicestop\nmessage,,Next");
+        if(lines.size()!=3||!lines.get(0).center||!lines.get(0).voice.equals("vc_1_2_4")
+                ||lines.get(1).multi||!lines.get(1).narration||!lines.get(2).voice.isEmpty()
+                ||lines.get(1).pose.scene.actors.get("a").tint(0)!=0x80ffff
+                ||lines.get(2).pose.scene.actors.get("a").tint(0)!=0x00ffff)
+            throw new AssertionError("Narration, pending voices and color across waits");
         checkTimeline();
+        lines=Dialogue.parse("subimage,abg1,a,1\nsubimage,abg2,b,1\nasyncmove,SUBIMAGE,a,0.5,0,400,LinearTarget,CONT,0\n"
+            +"asyncmove,SUBIMAGE,b,1,0,-600,LinearTarget,CONT,0\nasyncbgmplayworkunit,m,w,file,bgm12,0,0.8\n"
+            +"bgmfade,m,1,0.2\nasyncwait,a\nmessage,,First\nmessage,,Next");
+        Dialogue.Scene half=lines.get(0).pose.scene;
+        Dialogue.Actor secondLayer=half.actors.get("b");
+        if(lines.get(0).before.get(0).ms!=500||half.actors.get("a").vertical!=null||
+            Dialogue.Tween.value(secondLayer.vertical,secondLayer.y,0)!=-300||
+            Math.abs(half.musicLevel.at(0)-.5f)>.001f||lines.get(1).pose.scene.musicLevel.at(0)!=.2f)
+            throw new AssertionError("Tagged waits must preserve other layers and audio fades");
     }
 
     private static void checkTimeline(){

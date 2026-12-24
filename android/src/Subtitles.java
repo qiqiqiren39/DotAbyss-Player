@@ -54,12 +54,17 @@ final class Subtitles {
         if(value.trim().isEmpty())value=external.optString(line.original,"");
         return value.trim().isEmpty()?line.text:value.replace("\\n","\n").replace("<br>","\n");
     }
+    private String player="";
+    void setPlayer(String value){player=value;}
+    String format(String value){
+        return player.isEmpty()?value:value.replaceAll("(?i)<user>",java.util.regex.Matcher.quoteReplacement(player));
+    }
     String name(Dialogue line,int mode){
-        return mode==0?line.speaker:names.optString(line.speaker,line.speaker);
+        return format(mode==0?line.speaker:names.optString(line.speaker,line.speaker));
     }
     String text(Dialogue line,int mode){
-        if(mode==0)return line.text;
+        if(mode==0)return format(line.text);
         String zh=translated(line);
-        return mode==2&&!zh.equals(line.text)?zh+"\n"+line.text:zh;
+        return format(mode==2&&!zh.equals(line.text)?zh+"\n"+line.text:zh);
     }
 }

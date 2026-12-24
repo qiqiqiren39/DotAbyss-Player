@@ -3,6 +3,7 @@ package org.dotabyss.player;
 import java.util.*;
 
 final class Dialogue {
+    final boolean narration,center,multi;
     final String speaker,text,voice,original;
     final List<Wait> ending=new ArrayList<>();
     final List<Wait> before;
@@ -12,8 +13,11 @@ final class Dialogue {
         final String tag,cue;
         final int delay;
         final int fade;
+        Sound(String tag,int fade,float volume,int delay){
+            this.tag=tag;this.fade=fade;this.volume=volume;this.delay=delay;cue="";
+        }
         Sound(String tag,int fade){
-            this.tag=tag;this.fade=fade;delay=0;volume=0;cue="";
+            this.tag=tag;this.fade=fade;delay=0;volume=-1;cue="";
         }
         final float volume;
         Sound(String[] a,int delay,int level){
@@ -124,6 +128,13 @@ final class Dialogue {
             }
             return sampled;
         }
+        Scenery.Track height=new Scenery.Track(1);
+        Scenery.Track[] rgba={new Scenery.Track(1),new Scenery.Track(1),new Scenery.Track(1),new Scenery.Track(1)};
+        int tint(long t){
+            int rgb=0;
+            for(int i=0;i<3;i++)rgb=(rgb<<8)|Math.round(255*rgba[i].at(t));
+            return rgb;
+        }
         String pose="";
         Tween horizontal,vertical,zoom,fade,reaction,emotion;
         Motion jump,shake;
@@ -131,9 +142,13 @@ final class Dialogue {
             int end=Math.max(jump==null?0:jump.end,shake==null?0:shake.end);
             for(Tween tween:new Tween[]{horizontal,vertical,zoom,fade,reaction,emotion})
                 if(tween!=null)end=Math.max(end,tween.end());
+            end=Math.max(end,height.end());
+            for(Scenery.Track value:rgba)end=Math.max(end,value.end());
             return changes.isEmpty()?end:Math.max(end,changes.lastKey());
         }
         void advance(int ms){
+            height=height.after(ms);
+            for(int i=0;i<4;i++)rgba[i]=rgba[i].after(ms);
             if(!changes.isEmpty()){
                 applyDue(ms);
                 TreeMap<Integer,List<String>> later=new TreeMap<>();
@@ -170,6 +185,7 @@ final class Dialogue {
         float x,y,alpha,scale=1;
         Actor(String id){this.id=id;}
         Actor(Actor a){
+            height=a.height;rgba=a.rgba.clone();
             priority=a.priority;focused=a.focused;left=a.left;right=a.right;
             a.changes.forEach((k,v)->changes.put(k,new ArrayList<>(v)));
             id=a.id;face=a.face;closed=a.closed;
@@ -181,6 +197,11 @@ final class Dialogue {
         void update(String cmd,String[] a){
             String arg=a.length>2?a[2].toLowerCase(Locale.ROOT):"";
             switch(cmd){
+                case "characolor":
+                    for(int i=0;i<4&&i+3<a.length;i++)
+                        rgba[i]=rgba[i].to(Math.max(0,Math.min(255,number(a[i+3])))/255f,
+                            Math.min(60000,millis(a,2)),Math.min(60000,millis(a,8)),"linear");
+                    break;
                 case "emodelete":emotion=null;break;
                 case "charaemo":
                     int length=emotionDuration(arg);
@@ -243,6 +264,7 @@ final class Dialogue {
         }
         Sound music,ambient;
         int musicFade;
+        Scenery.Track musicLevel=new Scenery.Track(1),ambientLevel=new Scenery.Track(1);
         Scenery.Track effectLevel=new Scenery.Track(1);
         final List<Sound> effects=new ArrayList<>();
         Scenery scenery=new Scenery();
@@ -252,11 +274,15 @@ final class Dialogue {
             source.actors.forEach((tag,actor)->actors.put(tag,new Actor(actor)));
             background=source.background;window=source.window;title=source.title;
             musicFade=source.musicFade;source.musicFade=0;
+            musicLevel=source.musicLevel;ambientLevel=source.ambientLevel;
             effectLevel=source.effectLevel;
             music=source.music;
             ambient=source.ambient;
             effects.addAll(source.effects);
             source.effects.clear();
+        }
+        static boolean matches(String tag,String name){
+            return tag.isEmpty()||tag.equalsIgnoreCase("all")||tag.equals(name);
         }
         private static float opacity(String value){
             float n=Actor.number(value);
@@ -277,7 +303,9 @@ final class Dialogue {
             String op=command.replaceFirst("^async","");
             switch(op){
                 case "title":title=tag;break;
-                case "window":window=tag.equalsIgnoreCase("on");title="";break;
+                case "uivisible":case "adultui":window=tag.equalsIgnoreCase("on");break;
+                case "cleanskip":title="";window=false;break;
+                case "messagetextwindow":case "window":window=tag.equalsIgnoreCase("on");title="";break;
                 case "charafocusonall":case "charafocusoutall":
                     for(Actor actor:actors.values())if(!actor.id.startsWith("abg"))actor.focused=op.equals("charafocusonall");
                     break;
@@ -298,11 +326,22 @@ final class Dialogue {
                         item.alpha=opacity(a[3]);
                     }
                     break;
-                case "scale":
-                    if(tag.equalsIgnoreCase("subimage") && a.length>4 && actors.containsKey(a[2])){
+                case "move":case "scale":
+                    if(tag.equalsIgnoreCase("subimage") && a.length>5 && actors.containsKey(a[2])){
                         Actor image=actors.get(a[2]);
-                        image.zoom=new Tween(image.scale,0,Math.min(60000,millis(a,3)),"linear");
-                        image.scale=Math.max(.01f,Math.min(8,Actor.number(a[4])/100));
+                        String curve=a.length>6?a[6].toLowerCase(Locale.ROOT):"linear";
+                        int ms=Math.min(60000,millis(a,3)),delay=Math.min(60000,millis(a,8));
+                        float x=Actor.number(a[4]),y=Actor.number(a[5]);
+                        if(op.equals("move")){
+                            image.horizontal=new Tween(image.x,delay,ms,curve);
+                            image.vertical=new Tween(image.y,delay,ms,curve);
+                            image.x=curve.equals("add")?image.x+x:x;
+                            image.y=curve.equals("add")?image.y+y:y;
+                        }else{
+                            image.zoom=new Tween(image.scale,delay,ms,curve);
+                            image.scale=Math.max(.01f,Math.min(8,x/100));
+                            image.height=image.height.to(Math.max(.01f,Math.min(8,y/100)),ms,delay,curve);
+                        }
                     }
                     break;
             }
@@ -310,7 +349,7 @@ final class Dialogue {
                 String id=a[2].toLowerCase(Locale.ROOT);
                 if(id.matches("[0-9]{7,9}[gx]?"))actors.put(tag,new Actor(id));
             }else if(actors.containsKey(tag))actors.get(tag).update(command.replaceFirst("^async",""),a);
-            switch(command){
+            switch(op){
                 case "cleanall":
                     Scenery reset=new Scenery();
                     reset.capture=scenery.capture;reset.mix=scenery.mix;
@@ -319,24 +358,40 @@ final class Dialogue {
                     actors.clear();background="";music=ambient=null;effects.clear();
                     effects.add(new Sound("",0));effectLevel=new Scenery.Track(1);break;
                 case "bg":background=tag.matches("abg[a-z0-9_]+")?tag:"";break;
+                case "bgmplayworkunit":
+                    if(a.length<7)break;
+                    a=new String[]{"bgmplay",tag,a[4],a[5],a[6]};
                 case "bgmplay":
                     music=a.length>2 && a[2].matches("bgm[0-9]+")?new Sound(a,0,4):null;
+                    if(music!=null)musicLevel=new Scenery.Track(music.volume);
                     break;
                 case "bgvplay":
-                    if(a.length>2)ambient=new Sound(a,0,3);
+                    if(a.length>2){ambient=new Sound(a,0,3);ambientLevel=new Scenery.Track(ambient.volume);}
+                    break;
+                case "bgmfade":case "bgvfade":case "sefade":
+                    if(a.length<4)break;
+                    int ms=Math.min(60000,millis(a,2)),delay=Math.min(60000,millis(a,6));
+                    float gain=opacity(a[3]);
+                    if(op.equals("sefade"))effects.add(new Sound(tag,ms,gain,delay));
+                    else if(op.equals("bgmfade")){
+                        if(music!=null&&matches(tag,music.tag))musicLevel=musicLevel.to(gain,ms,delay,"linear");
+                    }else if(ambient!=null&&matches(tag,ambient.tag))ambientLevel=ambientLevel.to(gain,ms,0,"linear");
                     break;
                 case "bgmstop":
-                    if(music!=null&&(tag.isEmpty()||tag.equals(music.tag))){
+                    if(music!=null&&matches(tag,music.tag)){
                         music=null;musicFade=Math.min(60000,millis(a,2));
                     }
                     break;
-                case "sestop":case "asyncsestop":
+                case "sestop":
                     effects.add(new Sound(tag,Math.min(60000,millis(a,2))));break;
-                case "sevolumeadjust":case "asyncsevolumeadjust":
+                case "sevolumeadjust":
                     effectLevel=effectLevel.to(opacity(tag),Math.min(60000,millis(a,2)),
                         Math.min(60000,millis(a,4)),"linear");break;
-                case "bgvstop":if(ambient!=null&&(tag.isEmpty()||tag.equals(ambient.tag)))ambient=null;break;
-                case "seplay":case "asyncseplay":
+                case "bgvstop":if(ambient!=null&&matches(tag,ambient.tag))ambient=null;break;
+                case "seplayingame":
+                    if(a.length<6)break;
+                    a=new String[]{"seplay",tag,a[3].isEmpty()?a[2]:a[3],a[4],a[5],"",a.length>7?a[7]:"0"};
+                case "seplay":
                     if(a.length>2 && a[2].matches("se[0-9]+"))effects.add(new Sound(a,millis(a,6),4));
                     break;
             }
@@ -368,11 +423,14 @@ final class Dialogue {
         }
     }
 
-    private Dialogue(String[] fields,Pose pose,List<Wait> before){
+    private Dialogue(String[] fields,Pose pose,List<Wait> before,String cue,boolean multi){
+        center=fields[0].equalsIgnoreCase("messagetextcenter");
+        narration=center||fields[0].equalsIgnoreCase("messagetextunder");
+        this.multi=multi;
         speaker=fields[1];
         original=fields[2];
         text=original.replace("\\n","\n").replace("<br>","\n");
-        voice=fields.length>4?fields[4]:"";
+        voice=cue;
         this.pose=pose;
         this.before=before;
     }
@@ -390,6 +448,8 @@ final class Dialogue {
             SortedMap<Integer,List<String>> pending,int duration,Scene scene){
         Pose pose=new Pose(state,visible,scene);
         scene.scenery=scene.scenery.after(duration);
+        scene.musicLevel=scene.musicLevel.after(duration);
+        scene.ambientLevel=scene.ambientLevel.after(duration);
         scene.effectLevel=scene.effectLevel.after(duration);
         for(Actor actor:scene.actors.values())actor.advance(duration);
         SortedMap<Integer,List<String>> later=new TreeMap<>();
@@ -417,10 +477,16 @@ final class Dialogue {
     private static int blocking(String command,String[] a,Scene scene,SortedMap<Integer,List<String>> pending){
         int ms=scene.scenery.update(command,a);
         switch(command){
+            case "move":case "scale":
+                return a.length>2&&a[1].equalsIgnoreCase("subimage")?millis(a,3):ms;
             case "asyncwait":case "asyncskipwait":case "asyncstopwait":
+                if(a.length>1&&!a[1].isEmpty()){
+                    Actor group=scene.actors.get(a[1]);
+                    if(group!=null)return group.end();
+                }
                 return Math.max(scene.end(),pending.isEmpty()?0:pending.lastKey());
-            case "window":return a.length>2?millis(a,2):500;
-            case "charashow":case "charahide":return millis(a,2);
+            case "messagetextwindow":case "window":return a.length>2?millis(a,2):500;
+            case "characolor":case "charashow":case "charahide":return millis(a,2);
             case "charashowalpha":case "charascale":case "charareaction":return millis(a,3);
             case "charamove":return a.length>2&&!a[2].equalsIgnoreCase("set")?millis(a,5):0;
             case "subimagefade":case "charamask":return millis(a,4);
@@ -438,7 +504,8 @@ final class Dialogue {
         SortedMap<Integer,List<String>> pending=new TreeMap<>();
         List<Wait> before=new ArrayList<>();
         Scene scene=new Scene();
-        boolean visible=false;
+        boolean visible=false,multi=true;
+        Map<String,Boolean> voices=new LinkedHashMap<>();
         String[] rows=script.replace("\ufeff","").split("\\r?\\n");
         Map<String,Integer> labels=new HashMap<>();
         for(int i=0;i<rows.length;i++){
@@ -463,13 +530,19 @@ final class Dialogue {
                     before.add(new Wait(block,!command.equals("wait"),pose));
             }
             switch(command){
+                case "l2dlipsyncmode":multi=a.length<2||a[1].toLowerCase(Locale.ROOT).matches("multi|on|true|1");break;
+                case "voice":
+                    if(a.length>1)voices.put(a[1],a.length<3||!a[2].toLowerCase(Locale.ROOT).matches("off|false|0"));
+                    break;
+                case "voicestop":voices.clear();break;
                 case "l2dshow":
                     visible=true;
                     pending.clear();
                     state.clear();
                     state.put("scene","scene01_loop");
                     break;
-                case "cleanall":case "l2dhide":pending.clear();visible=false;break;
+                case "cleanall":voices.clear();multi=true;
+                case "asyncl2dhide":case "l2dhide":pending.clear();visible=false;break;
                 case "l2dmotion":case "asyncl2dmotion":
                     if(a.length<2)break;
                     int delay=a[0].equalsIgnoreCase("asyncl2dmotion")?millis(a,4):0;
@@ -477,9 +550,16 @@ final class Dialogue {
                     else apply(state,a[1]);
                     break;
                 case "l2dmessage":visible=true;
-                case "message":
+                case "messagetextcenter":case "messagetextunder":case "message":
                     if(a.length<3)break;
-                    lines.add(new Dialogue(a,interval(state,visible,pending,Integer.MAX_VALUE,scene),before));
+                    String cue=a.length>4?a[4]:"";
+                    if(!cue.isEmpty()){
+                        if(Boolean.FALSE.equals(voices.remove(cue)))cue="";
+                    }else while(!voices.isEmpty()){
+                        String first=voices.keySet().iterator().next();
+                        if(voices.remove(first)){cue=first;break;}
+                    }
+                    lines.add(new Dialogue(a,interval(state,visible,pending,Integer.MAX_VALUE,scene),before,cue,multi));
                     before=new ArrayList<>();
                     break;
             }

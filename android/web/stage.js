@@ -135,6 +135,66 @@ function stageScale(w,h,mw,mh,mode){
   return Math.min(w/mw,h/mh);
 }
 
+// Draw after PIXI renders, before WebGL discards the frame. Only keep a
+// small downsample and one transparent overlay while the option is enabled.
+function installMosaic(app,model){
+  const internal=model.internalModel, draw=internal.coreModel._model.drawables;
+  const ids=[];
+  draw.ids.forEach((name,i)=>{if(/^Mosaic(?:Insted)?_/.test(name))ids.push(i)});
+  if(!ids.length)return;
+  let layer,small,reported=false;
+  app.ticker.add(()=>{
+    if(!window.mosaic){
+      if(layer){layer.remove();layer=small=null;reported=false;}
+      return;
+    }
+    const src=app.view,w=src.width,h=src.height;
+    if(!w||!h)return;
+    if(!layer){
+      small=document.createElement('canvas');
+      layer=document.createElement('canvas');
+      layer.style.cssText='position:absolute;inset:0;width:100%;height:100%;pointer-events:none';
+      document.body.appendChild(layer);
+    }
+    if(layer.width!==w||layer.height!==h){
+      layer.width=w;layer.height=h;
+    }
+    const ctx=layer.getContext('2d');
+    ctx.clearRect(0,0,w,h);
+    const scale=app.renderer.resolution;
+    const path=new Path2D();
+    let triangles=0;
+    for(const i of ids){
+      if(draw.opacities[i]<=0)continue;
+      const v=internal.getDrawableVertices(i),ix=draw.indices[i];
+      const points=[];
+      for(let j=0;j<v.length;j+=2){
+        const p=model.worldTransform.apply(new PIXI.Point(v[j],v[j+1]));
+        points.push(p.x*scale,p.y*scale);
+      }
+      for(let j=0;j+2<ix.length;j+=3){
+        const a=2*ix[j],b=2*ix[j+1],c=2*ix[j+2];
+        path.moveTo(points[a],points[a+1]);
+        path.lineTo(points[b],points[b+1]);
+        path.lineTo(points[c],points[c+1]);
+        path.closePath();
+        triangles++;
+      }
+    }
+    if(!triangles)return;
+    const block=Math.max(2,Math.floor(Math.min(w/80,h/45)));
+    const sw=Math.ceil(w/block),sh=Math.ceil(h/block);
+    if(small.width!==sw||small.height!==sh){small.width=sw;small.height=sh;}
+    small.getContext('2d').drawImage(src,0,0,sw,sh);
+    ctx.save();
+    ctx.clip(path);
+    ctx.imageSmoothingEnabled=false;
+    ctx.drawImage(small,0,0,w,h);
+    ctx.restore();
+    if(!reported){console.log('Stage mosaic triangles '+triangles);reported=true;}
+  },null,PIXI.UPDATE_PRIORITY.LOW-1);
+}
+
 async function start(){
   const app=new PIXI.Application({resizeTo:window,backgroundColor:0x111621,autoDensity:true,
       resolution:Math.min(devicePixelRatio,2)});
@@ -190,8 +250,31 @@ async function start(){
       }
     }catch(e){console.log('Stage motion failed '+e.name)}
   }
+  const defaults=core.parameters.defaultValues.slice(), parts=core.parts.opacities.slice();
+  const mouthIds=Array.from(core.parameters.ids);
+  let lip=null;
+  window.speak=(suffix,values)=>{
+    if(lip)core.parameters.values[lip.i]=lip.base;
+    lip=null;
+    if(!suffix||!values.length)return;
+    for(const tail of [suffix,String(Number(suffix)),'']){
+      const i=mouthIds.indexOf('ParamMouthOpenY'+tail);
+      if(i<0)continue;
+      lip={i,values,start:performance.now(),base:core.parameters.values[i]};
+      console.log('Stage lip '+i+' samples '+values.length);
+      break;
+    }
+  };
   let steps=[],cursor=0,started=0;
-  window.playLine=()=>{
+  window.playLine=(animate,visible)=>{
+    window.speak('',[]);
+    if(!animate||!visible){
+      ++version;
+      active=[];
+      core.parameters.values.set(defaults);
+      core.parts.opacities.set(parts);
+    }
+    if(!visible){steps=[];cursor=0;return;}
     steps=window.poseSteps||[];
     cursor=0;
     started=performance.now();
@@ -206,6 +289,7 @@ async function start(){
       console.log('Stage pose '+ms+' ms at '+Math.round(elapsed));
       applyPose(pose);
     }
+    if(lip)core.parameters.values[lip.i]=lip.base;
     for(const item of active){
       let t=(performance.now()-item.start)/1000, motion=item.motion;
       if(t>=motion.duration && item.loop){
@@ -213,7 +297,17 @@ async function start(){
       }
       for(const [set,points] of motion.rows)set(sample(points,t));
     }
+    if(lip){
+      const t=(performance.now()-lip.start)/50,k=Math.floor(t);
+      if(k>=lip.values.length)lip=null;
+      else{
+        const strength=(lip.values[k]*(1-t+k)+(lip.values[k+1]||0)*(t-k))/100;
+        lip.base=core.parameters.values[lip.i];
+        core.parameters.values[lip.i]=lip.base+(core.parameters.maximumValues[lip.i]-lip.base)*strength;
+      }
+    }
   });
+  installMosaic(app,model);
   console.log('Stage ready '+bindings.size);
 }
 start().catch(e=>console.log('Stage error '+e.name));

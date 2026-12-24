@@ -24,6 +24,61 @@ public final class Player extends Activity {
     private int waitIndex=-1,target;
     private boolean ended;
     private TextView title;
+    private PlaybackSettings settings;
+    private boolean hidden,skipping;
+    private final Runnable stepFast=new Runnable(){
+        public void run(){
+            if(!skipping)return;
+            if(position+1<lines.size())show(position+1);
+            if(position+1<lines.size())timer.postDelayed(this,180);
+            else stopFast();
+        }
+    };
+    private boolean playable(){return lines!=null&&!loading&&resumed&&!isFinishing();}
+    private void fast(){
+        if(!playable()||skipping||position+1>=lines.size())return;
+        pause();media.stop();soundtrack.stop();
+        skipping=true;stepFast.run();
+    }
+    private void stopFast(){
+        if(!skipping)return;
+        skipping=false;timer.removeCallbacks(stepFast);
+        show(position);
+    }
+
+    private void applySettings(){
+        media.level(settings.gain("speech"));
+        soundtrack.levels(settings.gain("music"),settings.gain("effects"),settings.gain("ambient"));
+        stage.mosaic(settings.mosaic());
+        progress.setVisibility(settings.progress()?View.VISIBLE:View.GONE);
+        panel.getBackground().setAlpha(settings.value("opacity",100)*255/100);
+        text.setTextSize(settings.value("size",16));
+        sizeCaption(panel.getRootView().getHeight());
+        if(subtitles!=null){
+            subtitles.setPlayer(settings.user());
+            if(waitIndex<0)caption(lines.get(position));
+        }
+    }
+    private void sizeCaption(int height){
+        if(height<=0)return;
+        int area=Math.max(text.getLineHeight(),height*settings.value("height",25)/100);
+        text.setHeight(Math.min(area,Math.max(text.getLineHeight(),height-dp(130))));
+    }
+    private void showTitle(String value){
+        title.setText(value);
+        title.scrollTo(0,0);
+        title.setVisibility(value.isEmpty()?View.GONE:panel.getVisibility());
+    }
+    private void togglePanel(){
+        if(!playable())return;
+        panel.setVisibility(panel.getVisibility()==View.VISIBLE?View.GONE:View.VISIBLE);
+        if(title.length()!=0)title.setVisibility(panel.getVisibility());
+    }
+    private void toggleCaption(){
+        hidden=!hidden;
+        caption(lines.get(position));
+    }
+
     private Subtitles subtitles;
     private int language,pace;
     private static final String[] LANG={"日文","中文","双语"};
@@ -44,7 +99,7 @@ public final class Player extends Activity {
         sceneView.show(pose.scene,home,worker,animate);
         web.setVisibility(ready&&!failed&&pose.visible?View.VISIBLE:View.INVISIBLE);
         if(ready&&!failed)stage.show(pose,animate);
-        if(audible&&resumed)soundtrack.show(pose.scene,animate);
+        if(audible&&resumed&&!skipping)soundtrack.show(pose.scene,animate);
         else soundtrack.stop();
         cast.show(pose.scene,home,worker,animate);
     }
@@ -66,6 +121,7 @@ public final class Player extends Activity {
         web.removeCallbacks(loadTimeout);
         loading=false;
         failed=!success;
+        progress.setEnabled(true);
         if(failed)framing.setVisibility(View.GONE);
         begin();
     }
@@ -92,6 +148,8 @@ public final class Player extends Activity {
     @Override public void onCreate(Bundle state){
         super.onCreate(state);
         home=new File(getFilesDir(),getIntent().getBooleanExtra("previous",false)?"previous":"current");
+        settings=new PlaybackSettings(this,this::applySettings);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         FrameLayout frame=new FrameLayout(this);
         frame.setBackgroundColor(0xff111621);
         if(Build.VERSION.SDK_INT>=30)getWindow().setDecorFitsSystemWindows(false);
@@ -106,16 +164,20 @@ public final class Player extends Activity {
         advance.setContentDescription("继续阅读");
         advance.setOnClickListener(v->{
             if(panel.getVisibility()==View.VISIBLE)move(1);
-            else panel.setVisibility(View.VISIBLE);
+            else togglePanel();
         });
         advance.setOnLongClickListener(v->{
             if(lines==null||loading)return false;
-            panel.setVisibility(panel.getVisibility()==View.VISIBLE?View.GONE:View.VISIBLE);
+            togglePanel();
             return true;
         });
         frame.addView(advance);
         title=new TextView(this);
-        title.setTextSize(24);title.setTextColor(0xffffe0a1);
+        title.setTextSize(22);
+        title.setPadding(dp(40),dp(8),dp(40),dp(60));
+        title.setMovementMethod(ScrollingMovementMethod.getInstance());
+        title.setOnClickListener(v->move(1));
+        title.setVisibility(View.GONE);title.setTextColor(0xffffe0a1);
         title.setShadowLayer(dp(5),0,1,0xff080711);
         title.setGravity(Gravity.CENTER);
         frame.addView(title,new FrameLayout.LayoutParams(-1,-2,Gravity.CENTER));
@@ -129,7 +191,7 @@ public final class Player extends Activity {
         speaker.setLetterSpacing(.08f);
         speaker.setShadowLayer(dp(4),0,1,0xff090514);
         text=label(panel,16,0xfffffaf3);
-        text.setMinLines(2);
+        text.setMinLines(1);
         text.setLineSpacing(dp(3),1);
         text.setShadowLayer(dp(4),0,1,0xff090514);
         text.setMovementMethod(ScrollingMovementMethod.getInstance());
@@ -152,7 +214,7 @@ public final class Player extends Activity {
             int gutter=Math.max(dp(8),Math.round(((r-l)-Math.min(dp(840),1728*unit))/2)-panel.getPaddingLeft());
             speaker.setPadding(gutter,0,gutter,0);
             text.setPadding(gutter,0,gutter,0);
-            text.setMaxHeight(Math.max(2*text.getLineHeight(),(b-t)/3));
+            sizeCaption(b-t);
         });
         LinearLayout bar=new LinearLayout(this);
         bar.setGravity(Gravity.CENTER_VERTICAL);
@@ -161,6 +223,7 @@ public final class Player extends Activity {
         prev=button(bar,"上句",()->move(-1));
         progress=new SeekBar(this);
         progress.setContentDescription("剧情进度");
+        progress.setEnabled(false);
         android.content.res.ColorStateList gold=android.content.res.ColorStateList.valueOf(0xffefcc88);
         progress.setProgressTintList(gold);
         progress.setThumbTintList(gold);
@@ -170,11 +233,11 @@ public final class Player extends Activity {
         notice.setGravity(Gravity.CENTER);
         notice.setText("读取中…");
         progress.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
-            public void onStartTrackingTouch(SeekBar b){pause();soundtrack.stop();}
+            public void onStartTrackingTouch(SeekBar b){stopFast();pause();media.stop();soundtrack.stop();}
             public void onProgressChanged(SeekBar b,int p,boolean user){
                 if(user && lines!=null)notice.setText("跳至 "+(p+1)+" / "+lines.size());
             }
-            public void onStopTrackingTouch(SeekBar b){if(lines!=null)show(b.getProgress());}
+            public void onStopTrackingTouch(SeekBar b){if(playable())show(b.getProgress());}
         });
         String savedMode=getPreferences(0).getString("framing","native");
         for(Framing value:Framing.values())if(value.mode.equals(savedMode))framingMode=value;
@@ -200,16 +263,23 @@ public final class Player extends Activity {
         });
         auto=button(bar,"自动",()->{
             if(running)pause();
-            else if(lines!=null){running=true;auto.setText("暂停");schedule();}
+            else if(playable()&&!skipping){running=true;auto.setText("暂停");schedule();}
         });
         language=getPreferences(0).getInt("language",1);
         pace=getPreferences(0).getInt("pace",0);
         button(bar,"更多",this::options);
         next=button(bar,"下句",()->move(1));
+        next.setOnLongClickListener(v->{fast();return true;});
+        next.setOnTouchListener((v,e)->{
+            if(e.getActionMasked()==MotionEvent.ACTION_UP||e.getActionMasked()==MotionEvent.ACTION_CANCEL)stopFast();
+            return false;
+        });
+        next.setTooltipText("点按下句，按住快进");
         setContentView(frame);
         stage=new Stage(web,home,()->finishLoading(true),loadTimeout);
         media=new Media(home,"voice");
         soundtrack=new Soundtrack(home,this);
+        applySettings();
         worker.execute(()->read(home));
     }
 
@@ -227,6 +297,7 @@ public final class Player extends Activity {
             runOnUiThread(()->{
                 if(isDestroyed()||isFinishing())return;
                 subtitles=dictionary;
+                subtitles.setPlayer(settings.user());
                 lines=script;key="line."+id;
                 progress.setMax(lines.size()-1);
                 ready=available;
@@ -236,10 +307,16 @@ public final class Player extends Activity {
                     loading=true;
                     web.postDelayed(loadTimeout,15000);
                     web.setVisibility(View.VISIBLE);
+                    media.link(stage);
                     stage.start();
                 }
                 Log.i("AbyssPlayer","Lines "+lines.size()+" model "+ready);
                 int start=Math.min(lines.size()-1,getPreferences(0).getInt(key,0));
+                if(start>0&&!getPreferences(0).getBoolean("narration."+id,false)){
+                    int remaining=start;
+                    for(int i=0;i<lines.size();i++)if(!lines.get(i).narration&&remaining--==0){start=i;break;}
+                }
+                getPreferences(0).edit().putBoolean("narration."+id,true).putInt(key,start).apply();
                 if(new File(home,"voice.acb").isFile()){
                     for(int i=start;i<lines.size();i++){
                         String cue=lines.get(i).voice;
@@ -247,12 +324,16 @@ public final class Player extends Activity {
                     }
                 }
                 position=start;
-                if(loading)show(start);else begin();
+                if(loading)show(start);else{progress.setEnabled(true);begin();}
             });
         }catch(Exception e){runOnUiThread(()->notice.setText("未能读取对白，请返回重新导入"));}
     }
 
     private void caption(Dialogue line){
+        showTitle(line.center&&!hidden?subtitles.text(line,language):"");
+        if(hidden||line.center){
+            speaker.setVisibility(View.GONE);text.setVisibility(View.GONE);return;
+        }
         String name=subtitles.name(line,language);
         speaker.setVisibility(name.isEmpty()?View.GONE:View.VISIBLE);
         speaker.setText(name.isEmpty()?"":"✦  "+name);
@@ -262,12 +343,27 @@ public final class Player extends Activity {
     }
 
     private void options(){
-        if(lines==null||loading)return;
+        if(!playable()||skipping)return;
         pause();
         Dialogue line=lines.get(position);
         String[] items={"字幕："+LANG[language],"自动速度："+RATE[pace],"对白记录","重播本句语音",
-            "从头播放","选择 PC 词库文件夹（locale）"};
-        new AlertDialog.Builder(this).setItems(items,(dialog,index)->{
+            "从头播放","分轨音量","对白与界面","主角名",hidden?"显示对白":"隐藏对白","隐藏全部界面",
+            "动态马赛克："+(settings.mosaic()?"开":"关"),"选择 PC 词库（locale）","操作提示"};
+        GridView grid=new GridView(this);
+        grid.setNumColumns(getResources().getConfiguration().screenWidthDp>=680?3:2);
+        grid.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_list_item_1,items){
+            @Override public View getView(int i,View recycled,ViewGroup parent){
+                TextView cell=(TextView)super.getView(i,recycled,parent);
+                cell.setTextSize(15);
+                cell.setGravity(Gravity.CENTER);
+                cell.setSingleLine(false);
+                cell.setMaxLines(2);
+                return cell;
+            }
+        });
+        AlertDialog menu=new AlertDialog.Builder(this).setView(grid).create();
+        grid.setOnItemClickListener((parent,view,index,id)->{
+            menu.dismiss();
             switch(index){
                 case 0:
                     new AlertDialog.Builder(this).setSingleChoiceItems(LANG,language,(d,k)->{
@@ -301,17 +397,29 @@ public final class Player extends Activity {
                     log.getListView().setSelection(position);
                     break;
                 case 3:
-                    if(line.voice.isEmpty())Toast.makeText(this,"本句没有语音",Toast.LENGTH_SHORT).show();
+                    if(!audible)Toast.makeText(this,"请先开启声音",Toast.LENGTH_SHORT).show();
+                    else if(line.voice.isEmpty())Toast.makeText(this,"本句没有语音",Toast.LENGTH_SHORT).show();
                     else media.play(line.voice,this,1,()->notice.setText("语音不可用"));
                     break;
                 case 4:restart();break;
-                case 5:
+                case 5:settings.open(true);break;
+                case 6:settings.open(false);break;
+                case 7:settings.editName();break;
+                case 8:toggleCaption();break;
+                case 9:togglePanel();break;
+                case 10:settings.toggleMosaic();break;
+                case 12:
+                    new AlertDialog.Builder(this).setTitle("播放操作")
+                        .setMessage("按住下句快进，松手停下。长按画面隐藏界面，轻点恢复。\n\n键盘：空格或 → 推进，← 回退，按住 Ctrl 快进，H 隐藏界面，M 切换动态马赛克，F 切换全屏，Esc 返回。")
+                        .setPositiveButton("知道了",null).show();break;
+                case 11:
                     try{startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
                         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION),1);}
                     catch(android.content.ActivityNotFoundException e){notice.setText("未找到文件选择器");}
                     break;
             }
-        }).show();
+        });
+        menu.show();
     }
 
     @Override protected void onActivityResult(int request,int result,Intent data){
@@ -340,15 +448,15 @@ public final class Player extends Activity {
         return target==lines.size()?lines.get(position).ending:lines.get(target).before;
     }
     private void transition(int index){
-        media.stop();
+        media.stop();soundtrack.cancelPending();
         target=index;
         playInterval(0);
     }
     private void move(int delta){
-        if(lines==null||loading)return;
+        if(!playable()||skipping)return;
         if(waitIndex>=0){
             if(delta<0){soundtrack.stop();show(position);}
-            else if(intervals().get(waitIndex).skippable)endWait.run();
+            else if(intervals().get(waitIndex).skippable){soundtrack.cancelPending();endWait.run();}
             return;
         }
         if(delta<0){
@@ -365,9 +473,9 @@ public final class Player extends Activity {
             else{
                 waitIndex=-1;pause();soundtrack.stop();
                 next.setEnabled(true);
-                title.setText("");
+                showTitle("");
                 caption(lines.get(position));
-                panel.setVisibility(View.VISIBLE);
+                panel.setVisibility(View.VISIBLE);if(title.length()!=0)title.setVisibility(View.VISIBLE);
                 prev.setEnabled(position>0);
                 ended=true;notice.setText("本段结束");next.setText("重读");
             }
@@ -376,8 +484,8 @@ public final class Player extends Activity {
         waitIndex=index;
         Dialogue.Wait wait=waits.get(index);
         Dialogue.Scene scene=wait.pose.scene;
-        title.setText(scene.title);
-        if(!scene.window||target==0){
+        showTitle(hidden?"":subtitles.format(scene.title));
+        if(!scene.window||target==0||hidden){
             speaker.setVisibility(View.GONE);text.setVisibility(View.GONE);
         }
         prev.setEnabled(true);
@@ -397,27 +505,29 @@ public final class Player extends Activity {
         position=i;
         Dialogue line=lines.get(i);
         ended=false;
-        title.setText("");
+        showTitle("");
         caption(line);
         String count=(i+1)+" / "+lines.size();
         notice.setText(count+(failed?"   ·   模型不可用":""));
-        if(i+1==lines.size()||failed)panel.setVisibility(View.VISIBLE);
+        if(i+1==lines.size()||failed){panel.setVisibility(View.VISIBLE);if(title.length()!=0)title.setVisibility(View.VISIBLE);}
         progress.setProgress(i);
         prev.setEnabled(i>0);
         next.setText(i+1==lines.size()?"结束":"下句");
-        getPreferences(0).edit().putInt(key,i).apply();
+        if(!skipping)getPreferences(0).edit().putInt(key,i).apply();
         if(loading){
             notice.setText(count+"   ·   模型加载中");
             return;
         }
+        media.stop();
+        media.link(ready&&!failed&&line.pose.visible&&line.multi?stage:null);
         present(line.pose,animate);
-        if(audible && resumed)media.play(line.voice,this,1,()->notice.setText(count+"   ·   该句语音不可用"));
+        if(audible && resumed&&!skipping)media.play(line.voice,this,1,()->notice.setText(count+"   ·   该句语音不可用"));
         else media.stop();
         schedule();
     }
 
     private void schedule(){
-        if(waitIndex>=0)return;
+        if(waitIndex>=0||skipping)return;
         timer.removeCallbacksAndMessages(null);
         if(!running||loading)return;
         if(ended){pause();return;}
@@ -443,7 +553,39 @@ public final class Player extends Activity {
 
     @Override public void onWindowFocusChanged(boolean focused){
         super.onWindowFocusChanged(focused);
-        if(!focused)return;
+        if(!focused){stopFast();return;}
+        fullscreen();
+    }
+
+    private boolean immersive=true;
+    @Override public boolean dispatchKeyEvent(KeyEvent event){
+        if(!playable())return super.dispatchKeyEvent(event);
+        int code=event.getKeyCode();
+        boolean down=event.getAction()==KeyEvent.ACTION_DOWN;
+        if(code==KeyEvent.KEYCODE_CTRL_LEFT||code==KeyEvent.KEYCODE_CTRL_RIGHT){
+            if(!down)stopFast();else if(event.getRepeatCount()==0)fast();
+            return true;
+        }
+        if(!down||event.getRepeatCount()!=0||skipping)return super.dispatchKeyEvent(event);
+        switch(code){
+            case KeyEvent.KEYCODE_SPACE:case KeyEvent.KEYCODE_DPAD_RIGHT:move(1);break;
+            case KeyEvent.KEYCODE_DPAD_LEFT:move(-1);break;
+            case KeyEvent.KEYCODE_H:togglePanel();break;
+            case KeyEvent.KEYCODE_M:settings.toggleMosaic();break;
+            case KeyEvent.KEYCODE_F:immersive=!immersive;fullscreen();break;
+            case KeyEvent.KEYCODE_ESCAPE:finish();break;
+            default:return super.dispatchKeyEvent(event);
+        }
+        return true;
+    }
+    private void fullscreen(){
+        if(!immersive){
+            if(Build.VERSION.SDK_INT>=30){
+                WindowInsetsController bars=getWindow().getInsetsController();
+                if(bars!=null)bars.show(WindowInsets.Type.systemBars());
+            }else getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_VISIBLE);
+            return;
+        }
         if(Build.VERSION.SDK_INT>=30){
             WindowInsetsController bars=getWindow().getInsetsController();
             if(bars!=null){
@@ -460,10 +602,11 @@ public final class Player extends Activity {
 
     @Override public void onResume(){
         super.onResume();resumed=true;web.onResume();
+        if(playable()&&audible&&!ended&&waitIndex<0)soundtrack.show(lines.get(position).pose.scene,false);
     }
 
     @Override public void onPause(){
-        resumed=false;pause();media.stop();soundtrack.stop();web.onPause();super.onPause();
+        resumed=false;stopFast();pause();media.stop();soundtrack.stop();web.onPause();super.onPause();
     }
 
     @Override public void onDestroy(){

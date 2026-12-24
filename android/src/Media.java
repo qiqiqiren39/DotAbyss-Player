@@ -22,6 +22,32 @@ final class Media {
     private final String bank;
     private volatile int generation;
     private AudioTrack track;
+    private float gain=1,base=1;
+    private Stage stage;
+    void link(Stage stage){this.stage=stage;}
+    void level(float value){
+        gain=value;
+        if(track!=null)track.setVolume(base*gain);
+    }
+
+    // Peak-normalized RMS in 50 ms buckets. Only the envelope is sent to the model.
+    private static int[] envelope(byte[] data){
+        ByteBuffer pcm=ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN);
+        int size=pcm.getInt()*pcm.getInt()/20;
+        if(size<=0||size>19200)return new int[0];
+        int[] values=new int[(pcm.remaining()/2+size-1)/size];
+        int peak=1500;
+        for(int i=0;i<values.length;i++){
+            long power=0;
+            int n=Math.min(size,pcm.remaining()/2);
+            for(int j=0;j<n;j++){int v=pcm.getShort();power+=v*v;}
+            values[i]=(int)Math.sqrt(power/(double)n);
+            peak=Math.max(peak,values[i]);
+        }
+        for(int i=0;i<values.length;i++)
+            values[i]=Math.min(100,Math.max(0,values[i]-100)*160/peak);
+        return values;
+    }
     private boolean decoding;
     private long voiceEnd;
 
@@ -36,6 +62,7 @@ final class Media {
 
     void stop(){
         generation++;
+        if(stage!=null&&track!=null)stage.silence();
         decoding=false;
         voiceEnd=0;
         if(track!=null){
@@ -71,13 +98,16 @@ final class Media {
     void play(String cue, android.app.Activity activity, float volume, Runnable failed){
         stop();
         if(cue.isEmpty())return;
+        base=volume;
         decoding=true;
+        Stage linked=stage;
         int token=generation;
         worker.execute(()->{
             if(token!=generation)return;
             byte[] decoded;
             try{decoded=decode(cue);}catch(RuntimeException e){decoded=null;}
             byte[] data=decoded;
+            int[] mouth=linked!=null&&data!=null&&data.length>8?envelope(data):null;
             activity.runOnUiThread(()->{
                 if(token!=generation)return;
                 decoding=false;
@@ -92,8 +122,9 @@ final class Media {
                         .setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
                             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()).build();
                     if(track.write(data,8,data.length-8)!=data.length-8)throw new IllegalStateException();
-                    track.setVolume(volume);
+                    track.setVolume(volume*gain);
                     track.play();
+                    if(mouth!=null&&linked==stage)linked.speak(cue,mouth);
                     long frames=(data.length-8)/(2L*format.getChannelCount());
                     long duration=frames*1000L/format.getSampleRate();
                     voiceEnd=android.os.SystemClock.uptimeMillis()+duration+350;

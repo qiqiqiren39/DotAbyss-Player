@@ -18,7 +18,9 @@ final class Soundtrack {
     private static final class Channel {
         private final ExecutorService worker=Executors.newSingleThreadExecutor();
         private volatile int generation;
-        private volatile float level=1;
+        private volatile float level=1,userGain=1;
+        private volatile Scenery.Track envelope=new Scenery.Track(1);
+        private volatile long envelopeStart;
         private volatile long stopping;
         private volatile int fade;
         private String tag="";
@@ -26,6 +28,7 @@ final class Soundtrack {
         void play(File file,Dialogue.Sound sound,boolean repeat){
             int token=++generation;
             tag=sound.tag;stopping=0;
+            envelope=new Scenery.Track(repeat?1:sound.volume);
             worker.execute(()->{
                 if(token!=generation||!file.isFile())return;
                 int[] format=new int[2];
@@ -41,7 +44,7 @@ final class Soundtrack {
                         .setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
                         .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
                         .setTransferMode(AudioTrack.MODE_STREAM).setBufferSizeInBytes(Math.max(min,8192)).build();
-                    track.setVolume(sound.fade==0?sound.volume*level:0);
+                    track.setVolume(sound.fade==0?envelope.target*level*userGain:0);
                     long started=SystemClock.uptimeMillis();
                     track.play();
                     byte[] chunk=new byte[8192];
@@ -53,7 +56,7 @@ final class Soundtrack {
                             if(now-stop>=fade)return;
                             gain*=1-(now-stop)/(float)fade;
                         }
-                        track.setVolume(sound.volume*gain*level);
+                        track.setVolume(envelope.at(now-envelopeStart)*gain*level*userGain);
                         int size=read(handle,chunk);
                         if(size<=0)break;
                         if(token!=generation || track.write(chunk,0,size)!=size)return;
@@ -71,6 +74,12 @@ final class Soundtrack {
                 }
             });
         }
+        void fadeTo(float value,int ms){
+            long now=SystemClock.uptimeMillis();
+            float from=envelope.at(now-envelopeStart);
+            envelopeStart=now;
+            envelope=new Scenery.Track(from).to(value,ms,0,"linear");
+        }
         void stop(int ms){
             if(ms<=0)stop();
             else{fade=ms;stopping=SystemClock.uptimeMillis();}
@@ -87,6 +96,7 @@ final class Soundtrack {
     private final Handler timer=new Handler(Looper.getMainLooper());
     private Dialogue.Sound bgm,bgv;
     private int cursor;
+    private float ambientGain=1,ambientVolume=1;
 
     Soundtrack(File home,Activity activity){
         this.home=home;
@@ -97,15 +107,29 @@ final class Soundtrack {
     private final Map<String,Object> tags=new HashMap<>();
     private final Object volumeToken=new Object();
 
-    private void adjust(Scenery.Track track,long start){
-        long elapsed=SystemClock.uptimeMillis()-start;
-        for(Channel channel:effects)channel.level=track.at(elapsed);
-        if(elapsed<track.end())timer.postDelayed(()->adjust(track,start),volumeToken,40);
+    void levels(float bg,float se,float bgvGain){
+        music.userGain=bg;
+        for(Channel channel:effects)channel.userGain=se;
+        ambientGain=bgvGain;
+        ambient.level(ambientGain*ambientVolume);
+    }
+    void cancelPending(){
+        for(Object token:tags.values())timer.removeCallbacksAndMessages(token);
+        tags.clear();
+    }
+
+    private void adjust(Dialogue.Scene scene,long start){
+        long elapsed=start==0?Long.MAX_VALUE:SystemClock.uptimeMillis()-start;
+        music.level=scene.musicLevel.at(elapsed);
+        ambientVolume=scene.ambientLevel.at(elapsed);
+        ambient.level(ambientGain*ambientVolume);
+        for(Channel channel:effects)channel.level=scene.effectLevel.at(elapsed);
+        int end=Math.max(scene.musicLevel.end(),Math.max(scene.ambientLevel.end(),scene.effectLevel.end()));
+        if(elapsed<end)timer.postDelayed(()->adjust(scene,start),volumeToken,40);
     }
     void show(Dialogue.Scene scene,boolean animate){
         timer.removeCallbacksAndMessages(volumeToken);
-        if(animate)adjust(scene.effectLevel,SystemClock.uptimeMillis());
-        else for(Channel channel:effects)channel.level=scene.effectLevel.target;
+        adjust(scene,animate?SystemClock.uptimeMillis():0);
         if(bgm!=scene.music){
             bgm=scene.music;
             if(bgm==null)music.stop(animate?scene.musicFade:0);
@@ -114,20 +138,27 @@ final class Soundtrack {
         if(bgv!=scene.ambient){
             bgv=scene.ambient;
             if(bgv==null)ambient.stop();
-            else ambient.play(bgv.cue,activity,bgv.volume,()->Log.w("AbyssPlayer","BGV unavailable"));
+            else ambient.play(bgv.cue,activity,1,()->Log.w("AbyssPlayer","BGV unavailable"));
         }
         if(!animate)return;
         for(Dialogue.Sound sound:scene.effects){
             if(sound.cue.isEmpty()){
-                if(sound.tag.isEmpty()){
-                    for(Object token:tags.values())timer.removeCallbacksAndMessages(token);
-                    tags.clear();
+                if(sound.volume>=0){
+                    Object token=tags.computeIfAbsent(sound.tag,k->new Object());
+                    timer.postDelayed(()->{
+                        for(Channel effect:effects)if(Dialogue.Scene.matches(sound.tag,effect.tag))
+                            effect.fadeTo(sound.volume,sound.fade);
+                    },token,sound.delay);
+                    continue;
+                }
+                if(sound.tag.isEmpty()||sound.tag.equalsIgnoreCase("all")){
+                    cancelPending();
                 }else{
                     Object token=tags.remove(sound.tag);
                     if(token!=null)timer.removeCallbacksAndMessages(token);
                 }
                 for(Channel effect:effects)
-                    if(sound.tag.isEmpty()||sound.tag.equals(effect.tag))effect.stop(sound.fade);
+                    if(Dialogue.Scene.matches(sound.tag,effect.tag))effect.stop(sound.fade);
                 continue;
             }
             Object token=tags.computeIfAbsent(sound.tag,k->new Object());
