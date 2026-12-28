@@ -41,7 +41,8 @@ try {
     javac -encoding UTF-8 --release 11 -classpath "$platform;$($libs -join ';')" -d out/tmp $src
     jar cf out/tmp/app.jar -C out/tmp org
     & "$bt\d8.bat" --lib $platform --min-api 29 --output out/tmp out/tmp/app.jar @libs
-    & "$bt\aapt2.exe" link -A out/tmp/assets -I $platform --manifest AndroidManifest.xml -o out/tmp/base.apk
+    & "$bt\aapt2.exe" compile --dir res -o out/tmp/resources.zip
+    & "$bt\aapt2.exe" link out/tmp/resources.zip -A out/tmp/assets -I $platform --manifest AndroidManifest.xml -o out/tmp/base.apk
     jar uf out/tmp/base.apk -C out/tmp lib
     foreach($dex in Get-ChildItem out/tmp/classes*.dex){jar uf out/tmp/base.apk -C out/tmp $dex.Name}
     & "$bt\zipalign.exe" -f 4 out/tmp/base.apk out/tmp/aligned.apk

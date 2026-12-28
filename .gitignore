@@ -22,6 +22,9 @@
 !/tests/*.py
 !/android/
 !/android/AndroidManifest.xml
+!/android/res/
+!/android/res/drawable/
+!/android/res/drawable/launcher.xml
 !/android/build.ps1
 !/android/src/
 !/android/src/*.java

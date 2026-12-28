@@ -140,6 +140,28 @@ public final class CacheCheck {
                 throw new AssertionError("Replacement removed shared files");
             check(first,new byte[]{1});
             check(second,new byte[]{2});
+            Catalog catalog=new Catalog(root,Arrays.asList(c,b,a));
+            if(!catalog.roles.get("100000").equals(Arrays.asList(a,b,c))||catalog.chinese!=2)
+                throw new AssertionError("Offline grouping");
+            ArchiveCheck archive=new ArchiveCheck();
+            Map<String,String> assets=Map.of("abg01","00000000000000000000000000000001");
+            File file=new File(first,"abg01.tex");
+            Files.write(file.toPath(),new byte[]{1});
+            Files.write(new File(first,"abg01.resS").toPath(),new byte[]{3});
+            Files.write(new File(first,"story.txt").toPath(),"bg,abg01".getBytes(UTF_8));
+            Files.write(new File(first,"manifest.txt").toPath(),
+                Importer.manifest(new Importer.Scene(a,"game"),assets,first));
+            if(!ArchiveCheck.verify(first).equals(assets))throw new AssertionError("Missing shared dependency");
+            archive.compact(root,first,assets);
+            archive.compact(root,second,assets);
+            if(archive.saved!=1||!Files.isSameFile(file.toPath(),new File(second,"abg01.tex").toPath())
+                ||Files.readAllBytes(new File(second,"abg01.resS").toPath())[0]!=2)
+                throw new AssertionError("Unsafe merge");
+            Files.write(new File(first,"story.txt").toPath(),new byte[]{1});
+            try{
+                ArchiveCheck.verify(first);
+                throw new AssertionError("Damaged file accepted");
+            }catch(IOException expected){}
             Files.createDirectory(new File(root,"unrelated").toPath());
             try{
                 OfflineStore.delete(root,Arrays.asList(a,"../unrelated"));
@@ -147,6 +169,7 @@ public final class CacheCheck {
             }catch(IllegalArgumentException expected){}
             check(first,new byte[]{1});
             OfflineStore.delete(root,Collections.singletonList(b));
+            if(file.length()!=1)throw new AssertionError("Shared file lost after deletion");
             if(!OfflineStore.ids(root).equals(Arrays.asList(a,c)))throw new AssertionError("Wrong deletion");
             try{
                 Importer.storeTranslation(second,b,new byte[]{3});

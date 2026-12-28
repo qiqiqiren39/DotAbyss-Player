@@ -151,6 +151,16 @@ final class Importer {
     static final class SharedFiles {
         private final Map<String,File> sources=new HashMap<>();
 
+        void index(File home)throws IOException{
+            for(String id:OfflineStore.ids(home)){
+                File dir=OfflineStore.folder(home,id);
+                try{
+                    Map<String,String> verified=ArchiveCheck.verify(dir);
+                    verified.forEach((key,hash)->sources.putIfAbsent(key+":"+hash,dir));
+                }catch(IOException ignored){ /* Incomplete imports cannot supply shared files. */ }
+            }
+        }
+
         void remember(File folder,Map<String,String> available,Set<String> requested){
             sources.values().removeIf(folder::equals);
             for(String key:requested)if(available.containsKey(key))

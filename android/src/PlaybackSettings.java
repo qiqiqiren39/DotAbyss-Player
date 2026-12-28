@@ -69,6 +69,11 @@ final class PlaybackSettings {
                 prefs.edit().putBoolean("progress",enabled).apply();apply.run();
             });
             body.addView(progress);
+            CheckBox idle=new CheckBox(owner);
+            idle.setText("闲置时隐藏工具栏，轻点唤回");
+            idle.setChecked(prefs.getBoolean("idle",true));
+            idle.setOnCheckedChangeListener((v,on)->prefs.edit().putBoolean("idle",on).apply());
+            body.addView(idle);
         }
         new AlertDialog.Builder(owner).setTitle(audio?"分轨音量":"对白与界面")
             .setView(scroll).setPositiveButton("完成",null).show();

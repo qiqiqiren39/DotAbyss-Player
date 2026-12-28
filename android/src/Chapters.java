@@ -26,9 +26,10 @@ final class Chapters extends BaseAdapter {
         }catch(IOException|JSONException ignored){ /* ID-only build */ }
     }
     private String key(Importer.Scene s){return s.id.substring(0,10);}
-    boolean matches(Importer.Scene s,String query){
-        if(s.id.contains(query))return true;
-        JSONObject info=names.optJSONObject(s.id.substring(0,6));
+    boolean matches(Importer.Scene s,String query){return matches(s.id,query);}
+    boolean matches(String id,String query){
+        if(id.contains(query))return true;
+        JSONObject info=names.optJSONObject(id.substring(0,6));
         if(info==null)return false;
         JSONArray aliases=info.optJSONArray("aliases");
         if(aliases!=null)for(int i=0;i<aliases.length();i++)

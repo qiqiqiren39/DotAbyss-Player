@@ -33,34 +33,37 @@ public final class Main extends Activity {
     Button scan;
     Wireless adb;
     Button pair;
-    private final Button[] recent=new Button[2];
-
+    private Gallery gallery;
+    private View resources;
     private Button offline,importAll;
     private List<String> saved=new ArrayList<>();
     void play(String id){
-        if(manage.isEnabled())
-            startActivity(new Intent(this,Player.class).putExtra("storyId",id));
+        if(manage.isEnabled())startActivity(new Intent(this,Player.class).putExtra("storyId",id));
     }
-    private void refreshRecent(){
-        saved.sort(Comparator.comparingLong((String id)->library.watched(id)).reversed());
-        offline.setText("离线库 · "+saved.size()+" 条    播放 / 删除");
-        for(int i=0;i<recent.length;i++){
-            recent[i].setVisibility(currentScenes.isEmpty()&&i<saved.size()?View.VISIBLE:View.GONE);
-            if(i>=saved.size())continue;
-            String id=saved.get(i);
-            recent[i].setText((library.starred(id)?"★ ":"")+(i==0?"继续播放   ":"上次剧情   ")+id+"  "+library.progress(id));
-            recent[i].setOnClickListener(v->play(id));
-        }
+    void section(boolean libraryPage){
+        resources.setVisibility(libraryPage?View.GONE:View.VISIBLE);
+        gallery.setVisibility(libraryPage?View.VISIBLE:View.GONE);
+        if(libraryPage)gallery.refresh();
     }
-    private void reloadSaved(){
+    @Override public void onBackPressed(){
+        if(gallery.getVisibility()!=View.VISIBLE)section(true);
+        else if(!gallery.back())super.onBackPressed();
+    }
+    void refreshRecent(){
+        offline.setText("‹ 离线库 · "+saved.size()+" 条");
+        if(gallery.isShown())gallery.refresh();
+    }
+    void reloadSaved(){
         worker.execute(()->{
             try{
                 OfflineStore.recover(getFilesDir());
                 List<String> ids=OfflineStore.ids(getFilesDir());
+                Catalog catalog=new Catalog(getFilesDir(),ids);
                 runOnUiThread(()->{
                     if(isDestroyed())return;
                     saved=ids;
-                    refreshRecent();
+                    gallery.catalog(catalog);
+                    offline.setText("‹ 离线库 · "+saved.size()+" 条");
                     chapters.notifyDataSetChanged();
                 });
             }catch(IOException e){
@@ -81,6 +84,7 @@ public final class Main extends Activity {
         String state = prefs.getString(PairService.STATE, null);
         if (state == null) return;
         prefs.edit().remove(PairService.STATE).apply();
+        section(false);
         message(state);
         if (prefs.getBoolean(PairService.READY, false)) {
             pair.setText("重新配对");
@@ -174,19 +178,11 @@ public final class Main extends Activity {
                 dp(20)+w.getSystemWindowInsetRight(),dp(8)+w.getSystemWindowInsetBottom());
             return w;
         });
-        root.addView(label("深渊放映室",27));
-        root.addView(label("扫描后可一键导入全部 CG，离线播放无需连接游戏",14));
         offline=new Button(this);
-        offline.setOnClickListener(v->openOffline());
+        offline.setOnClickListener(v->section(true));
         root.addView(offline);
-        for(int i=0;i<recent.length;i++){
-            recent[i]=new Button(this);
-            recent[i].setVisibility(View.GONE);
-            root.addView(recent[i]);
-        }
-        reloadSaved();
         pair=new Button(this);pair.setText("首次配对");pair.setOnClickListener(v->begin(PAIR));
-        manage=new Button(this);manage.setText("资源管理");
+        manage=new Button(this);manage.setText("缺件检查");
         manage.setOnClickListener(v->new ResourcesDialog(this,reports).open());
         LinearLayout actions=new LinearLayout(this);
         actions.addView(pair,new LinearLayout.LayoutParams(0,-2,1));
@@ -254,12 +250,19 @@ public final class Main extends Activity {
             rows.setLayoutParams(wide?new LinearLayout.LayoutParams(0,-1,6):
                 new LinearLayout.LayoutParams(-1,0,1));
         });
-        setContentView(page);
+        resources=page;
+        gallery=new Gallery(this,chapters);
+        FrameLayout container=new FrameLayout(this);
+        container.addView(page);
+        container.addView(gallery);
+        page.setVisibility(View.GONE);
+        setContentView(container);
+        if(Build.VERSION.SDK_INT>=33)getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+            android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,()->{
+                if(resources.isShown())section(true);
+                else if(!gallery.back())moveTaskToBack(true);
+            });
         if(Build.VERSION.SDK_INT<30){busy("无线调试需要 Android 11 或更高版本");offline.setEnabled(true);importAll.setEnabled(true);manage.setEnabled(true);return;}
-        worker.execute(()->{
-            try{adb=new Wireless();android.util.Log.i("AbyssImport","Local key ready");}
-            catch(Exception|LinkageError e){error("无法初始化无线配对",e);}
-        });
         scan.setOnClickListener(v->begin(SCAN));
         if(prefs.getBoolean(PairService.READY,false)){
             pair.setText("重新配对");
@@ -355,7 +358,7 @@ public final class Main extends Activity {
     @Override protected void onResume(){
         super.onResume();
         resumed=true;
-        refreshRecent();
+        reloadSaved();
         if(!currentScenes.isEmpty()&&scan.isEnabled())filterScenes(false);
     }
 
@@ -405,6 +408,7 @@ public final class Main extends Activity {
             String notice=result;
             runOnUiThread(()->{
                 if(isDestroyed()||isFinishing())return;
+                gallery.invalidateCovers();
                 saved.removeAll(ids);
                 refreshRecent();
                 reloadSaved();
@@ -424,12 +428,19 @@ public final class Main extends Activity {
     }
     void importFinished(String text,String id,boolean autoplay){
         activeImport=null;
+        gallery.invalidateCovers();
         reloadSaved();
         message(text);
         if(autoplay)play(id);
     }
+    @Override protected void onActivityResult(int code,int result,Intent intent){
+        super.onActivityResult(code,result,intent);
+        if(result==RESULT_OK&&intent!=null&&intent.getData()!=null)
+            Backup.handle(this,code,intent.getData());
+    }
     public void onDestroy(){
         if(activeImport!=null)activeImport.close();
+        gallery.close();
         chapters.clear();
         if(discovery!=null)discovery.close();
         worker.execute(()->{try{if(adb!=null)adb.close();}catch(Exception ignored){}});

@@ -226,7 +226,7 @@ public final class Player extends Activity {
             text.setPadding(gutter,0,gutter,0);
             sizeCaption(b-t);
         });
-        LinearLayout bar=new LinearLayout(this);
+        bar=new LinearLayout(this);
         bar.setGravity(Gravity.CENTER_VERTICAL);
         panel.addView(bar);
         button(bar,"返回",this::finish);
@@ -323,7 +323,11 @@ public final class Player extends Activity {
                     stage.start();
                 }
                 Log.i("AbyssPlayer","Lines "+lines.size()+" model "+ready);
-                int start=Math.min(lines.size()-1,library.position(id));
+                boolean chain=getIntent().hasExtra("chain");
+                int start=chain?0:Math.min(lines.size()-1,library.position(id));
+                if(chain&&getIntent().getBooleanExtra("advance",true)&&resumed){
+                    running=true;auto.setText("暂停");
+                }
                 if(start>0&&!getPreferences(0).getBoolean("narration."+id,false)){
                     int remaining=start;
                     for(int i=0;i<lines.size();i++)if(!lines.get(i).narration&&remaining--==0){start=i;break;}
@@ -513,7 +517,10 @@ public final class Player extends Activity {
         if(index>=waits.size()){
             if(target<lines.size())show(target,true);
             else{
+                boolean advance=running;
                 waitIndex=-1;pause();soundtrack.stop();
+                if(nextStory(advance))return;
+                wakeControls();
                 next.setEnabled(true);
                 showTitle("");
                 caption(lines.get(position));
@@ -595,12 +602,46 @@ public final class Player extends Activity {
     @Override public void onWindowFocusChanged(boolean focused){
         super.onWindowFocusChanged(focused);
         if(!focused){stopFast();return;}
-        fullscreen();
+        fullscreen();wakeControls();
     }
 
+    private boolean nextStory(boolean advance){
+        ArrayList<String> ids=getIntent().getStringArrayListExtra("chain");
+        if(ids==null||!resumed||isFinishing())return false;
+        int i=ids.indexOf(subtitles.id);
+        if(i<0||i+1>=ids.size())return false;
+        startActivity(new android.content.Intent(this,Player.class).putExtra("storyId",ids.get(i+1))
+            .putStringArrayListExtra("chain",ids).putExtra("advance",advance));
+        finish();
+        return true;
+    }
+
+    private LinearLayout bar;
+    private final Runnable idle=()->{
+        if(playable()&&!ended&&!skipping&&hasWindowFocus()&&!failed)
+            bar.setVisibility(View.INVISIBLE);
+    };
+    private void wakeControls(){
+        if(bar==null)return;
+        bar.removeCallbacks(idle);
+        bar.setVisibility(View.VISIBLE);
+        if(getPreferences(0).getBoolean("idle",true))bar.postDelayed(idle,5500);
+    }
+    @Override public boolean dispatchTouchEvent(MotionEvent event){
+        if(event.getActionMasked()==MotionEvent.ACTION_DOWN&&bar!=null){
+            boolean asleep=bar.getVisibility()!=View.VISIBLE&&panel.getVisibility()==View.VISIBLE;
+            wakeControls();
+            bar.removeCallbacks(idle);
+            if(asleep){wakeControls();return true;}
+        }
+        if(event.getActionMasked()==MotionEvent.ACTION_UP||event.getActionMasked()==MotionEvent.ACTION_CANCEL)
+            wakeControls();
+        return super.dispatchTouchEvent(event);
+    }
     private boolean immersive=true;
     @Override public boolean dispatchKeyEvent(KeyEvent event){
         if(!playable())return super.dispatchKeyEvent(event);
+        wakeControls();
         int code=event.getKeyCode();
         boolean down=event.getAction()==KeyEvent.ACTION_DOWN;
         if(code==KeyEvent.KEYCODE_CTRL_LEFT||code==KeyEvent.KEYCODE_CTRL_RIGHT){
@@ -652,6 +693,7 @@ public final class Player extends Activity {
 
     @Override public void onDestroy(){
         web.removeCallbacks(loadTimeout);
+        bar.removeCallbacks(idle);
         translations.shutdownNow();worker.shutdownNow();media.close();soundtrack.close();
         ((ViewGroup)web.getParent()).removeView(web);web.destroy();super.onDestroy();
     }

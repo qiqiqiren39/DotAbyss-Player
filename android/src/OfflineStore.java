@@ -28,6 +28,7 @@ final class OfflineStore {
         synchronized(Importer.importLock){
             synchronized(Importer.class){
                 Files.createDirectories(new File(home,"offline").toPath());
+                Files.deleteIfExists(new File(home,"link.pending").toPath());
                 Importer.clean(new File(home,"pending"));
                 Importer.clean(new File(home,"discard"));
                 // Newer committed directories win over an interrupted replacement.

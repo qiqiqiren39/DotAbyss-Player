@@ -77,8 +77,18 @@ final class ImportTask implements Importer.Progress,BatchImport.Job {
     private void run(){
         if(batch){
             BatchImport result=new BatchImport();
+            try{shared.index(owner.getFilesDir());}catch(IOException ignored){}
             result.run(scenes,this);
-            finish(result.summary(scenes.size()),false,result);
+            String summary=result.summary(scenes.size());
+            if(!cancelled&&result.stop.isEmpty()){
+                List<String> ids=new ArrayList<>();
+                for(Importer.Scene scene:scenes)
+                    if(OfflineStore.folder(owner.getFilesDir(),scene.id).isDirectory())ids.add(scene.id);
+                summary+="\n"+LibraryTools.translate(owner.getFilesDir(),ids,this::cancelled,
+                    text->owner.runOnUiThread(()->{if(dialog.isShowing()&&!cancelled)dialog.setMessage(text);}));
+            }
+            LibraryTools.record(owner.getFilesDir(),scenes.get(0).source,summary,result.failed);
+            finish(summary,false,result);
             return;
         }
         Importer.Scene scene=scenes.get(0);
@@ -98,10 +108,13 @@ final class ImportTask implements Importer.Progress,BatchImport.Job {
             dialog.dismiss();
             owner.importFinished(!batch&&cancelled?"已取消导入":message,scenes.get(0).id,success&&!cancelled&&visible);
             if(result==null)return;
-            AlertDialog.Builder summary=new AlertDialog.Builder(owner).setTitle(message)
-                .setPositiveButton("打开离线库",(d,w)->owner.openOffline()).setNegativeButton("关闭",null);
-            if(!result.failed.isEmpty())summary.setItems(result.failed.toArray(new String[0]),null);
-            else summary.setMessage("再次导入会跳过已保存且未变化的剧情。");
+            AlertDialog.Builder summary=new AlertDialog.Builder(owner).setTitle("导入结果")
+                .setMessage(message+"\n再次导入会跳过已保存且未变化的剧情。")
+                .setPositiveButton("打开离线库",(d,w)->owner.section(true)).setNegativeButton("关闭",null);
+            if(!result.failed.isEmpty())summary.setNeutralButton("失败明细",(d,w)->
+                new AlertDialog.Builder(owner).setTitle("未导入的剧情")
+                    .setItems(result.failed.toArray(new String[0]),null)
+                    .setPositiveButton("打开离线库",(a,b)->owner.section(true)).show());
             summary.show();
         });
     }
