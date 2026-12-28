@@ -26,6 +26,7 @@ final class Gallery extends LinearLayout {
     private int tab,kind,previousPosition;
     private String query="",role="";
     private final LibraryTools tools;
+    private final Updates updates;
 
     private int px(int value){return host.dp(value);}
     private GradientDrawable shape(int color){
@@ -65,6 +66,11 @@ final class Gallery extends LinearLayout {
         top.addView(action("导入 CG",()->host.section(false)));
         top.addView(action("管理",this::manage));
         addView(top);
+        TextView banner=action("",()->{});
+        banner.setVisibility(GONE);
+        addView(banner);
+        updates=new Updates(host,banner);
+        updates.check(false);
         stats=text("正在读取离线库…",12,MUTED);
         stats.setPadding(0,0,0,px(9));addView(stats);
         feature=action("",this::start);
@@ -97,15 +103,29 @@ final class Gallery extends LinearLayout {
             bottom.addView(nav[i],fill());
         }
         addView(bottom);
+        if(!host.getSharedPreferences("gallery",0).getBoolean("storageHint",false)){
+            TextView hint=action("长按卡片管理资源 · 目录与迁移  ›",()->Migration.show(host));
+            hint.setTextSize(12);
+            addView(hint);
+            hint.setOnClickListener(v->{
+                host.getSharedPreferences("gallery",0).edit().putBoolean("storageHint",true).apply();
+                hint.setVisibility(GONE);
+                Migration.show(host);
+            });
+            hint.setTag("storageHint");
+        }
         addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
             boolean shortScreen=b-t<px(490);
             stats.setVisibility(shortScreen?GONE:VISIBLE);
+            View hint=findViewWithTag("storageHint");
+            if(hint!=null)hint.setVisibility(shortScreen||host.getSharedPreferences("gallery",0)
+                .getBoolean("storageHint",false)?GONE:VISIBLE);
         });
     }
 
     private void manage(){
         if(data==null||!host.manageEnabled())return;
-        String[] items={"扫描游戏与导入","同步全库中文","离线资源检查","上次导入报告","删除离线剧情","导出存档","恢复存档","合并重复公共文件"};
+        String[] items={"扫描游戏与导入","同步全库中文","离线资源检查","上次导入报告","删除离线剧情","导出存档","恢复存档","合并重复公共文件","目录与整库迁移","检查更新 · GitHub"};
         GridView menu=new GridView(host);
         menu.setNumColumns(host.getResources().getConfiguration().screenWidthDp>=560?2:1);
         menu.setAdapter(new ArrayAdapter<String>(host,android.R.layout.simple_list_item_1,items));
@@ -121,6 +141,8 @@ final class Gallery extends LinearLayout {
                 case 5:Backup.pick(host,true);break;
                 case 6:Backup.pick(host,false);break;
                 case 7:tools.compact(data);break;
+                case 8:Migration.show(host);break;
+                case 9:updates.check(true);break;
             }
         });
     }
@@ -240,6 +262,13 @@ final class Gallery extends LinearLayout {
             title.setTypeface(Typeface.DEFAULT_BOLD);
             title.setPadding(px(10),px(8),px(6),px(2));
             meta.setPadding(px(10),px(1),px(6),px(10));
+            OnLongClickListener manageEntry=v->{
+                if(cast())detail(entry);
+                else if(host.manageEnabled())EntryDialog.open(host,names,entry);
+                return true;
+            };
+            setOnLongClickListener(manageEntry);
+            title.setOnLongClickListener(manageEntry);
             setOnClickListener(v->{if(cast())detail(entry);else host.play(entry.id);});
             title.setOnClickListener(v->{if(role.isEmpty())detail(entry);else host.play(entry.id);});
         }

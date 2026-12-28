@@ -157,6 +157,30 @@ public final class CacheCheck {
             if(archive.saved!=1||!Files.isSameFile(file.toPath(),new File(second,"abg01.tex").toPath())
                 ||Files.readAllBytes(new File(second,"abg01.resS").toPath())[0]!=2)
                 throw new AssertionError("Unsafe merge");
+            ByteArrayOutputStream bytes=new ByteArrayOutputStream();
+            Portable.write(first,bytes,()->{});
+            byte[] zip=bytes.toByteArray();
+            File target=Files.createTempDirectory("restore-").toFile();
+            try{
+                try{
+                    Portable.restore(target,a,new ByteArrayInputStream(zip,0,zip.length/2),()->{});
+                    throw new AssertionError("Truncated package accepted");
+                }catch(IOException expected){}
+                if(!OfflineStore.ids(target).isEmpty()||new File(target,"pending").exists())
+                    throw new AssertionError("Incomplete story was published");
+                if(!Portable.restore(target,a,new ByteArrayInputStream(zip),()->{})||
+                    Portable.restore(target,a,new ByteArrayInputStream(zip),()->{}))
+                    throw new AssertionError("Migration not idempotent");
+                ArchiveCheck.verify(OfflineStore.folder(target,a));
+                check(OfflineStore.folder(target,a),new byte[]{1});
+            }finally{
+                OfflineStore.delete(target,OfflineStore.ids(target));
+                Importer.clean(new File(target,"offline"));
+                Importer.clean(target);
+            }
+            if(!ReleaseVersion.newer(ReleaseVersion.parse("android-v1.10.0"),"1.9.9")||
+                ReleaseVersion.newer(ReleaseVersion.parse("v1.1.0"),"1.1.0")||
+                !ReleaseVersion.parse("v1.11.0-beta").isEmpty())throw new AssertionError("Version ordering");
             Files.write(new File(first,"story.txt").toPath(),new byte[]{1});
             try{
                 ArchiveCheck.verify(first);

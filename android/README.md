@@ -1,4 +1,4 @@
-# Android 版 1.0.0
+# Android 版 1.1.0
 
 运行环境：Android 11 以上 ARM64。无线调试使用 Android 系统配对，连接固定到本机回环地址。不再安装或调用 Shizuku。Android 10 没有此配对入口。
 
@@ -25,6 +25,16 @@
 普通剧情按脚本导入背景、立绘包、表情特效和音频。支持 22 种 CharaEmo 特效，按角色锚点、预制体层级与片段时长显示，按 Unity 动画路径绑定 StreamedClip 曲线，逐帧采样位置、旋转、缩放、显隐和透明度；无法识别的片段回退为静态图层淡入淡出。回退或拖动进度时不重播特效。升级后请从扫描列表重新点选旧剧情，以补齐新资源。立绘按角色位置、缩放、透明度和表情快照绘制，恢复图集裁剪偏移。同时支持共用图集和分开存储的身体、表情纹理，每个在场角色最多解码 8 兆像素。支持 FrontContent 姿势图层、移动、缩放、淡入淡出及点头、跳跃、摇头等动作。独立 Jump、Shake 指令支持角色定向、正负位移、重复与延迟；抖动使用固定轨迹，和 PC 版一样最多持续 1.8 秒。顺播按等待段延续过渡，定位时直接显示最终姿态；延迟表情和姿势按时间点依次应用。重复导入只替换同编号的剧情。缺少公共资源时仍可阅读对白。支持叠加图移动和横纵缩放、角色调色、层级和聚焦。角色遮罩支持左右裁剪、延时和持续时间。放射线使用原资源三档参数在 Canvas 上重绘，波形、震动和转场软边与原版着色器可能有差异。
 
 仅支持 UnityFS 8、无压缩及 LZ4/LZ4HC、SerializedFile 22 小端格式。单包及解压数据分别限 48 MiB。同编号保留一份，更新失败时保留旧文件。提取文本、MOC3、ACB、Unity 动作和纹理数据。
+
+## 条目管理、迁移与更新
+
+长按剧情卡片封面或标题，查看分类占用条、共享标记与文件明细，可播放、切换收藏或删除当前分段。删除前显示预计释放量，共享文件仅在最后一份引用删除时释放。角色卡片长按进入详情，在详情中选择具体分段操作。
+
+「管理 → 目录与整库迁移」会显示本机私有目录。配置为 shared_prefs/Player.xml，剧情为 files/offline/<编号>。普通文件管理器通常无法直接读取，卸载前请先导出。导出选择父目录，会新建 DotAbyss/config.json 和 DotAbyss/offline/<编号>.zip。每段独立打包，备份可能比去重后的离线库大。已有同名目录时不覆盖。不导出配对密钥、调试权限或游戏缓存。
+
+换机时复制完整 DotAbyss 目录，在新机点「恢复整库」选中该目录。只恢复缺少的分段，已有同编号剧情不覆盖。中断可重试，全部完成后按备份合并播放偏好、收藏、进度。请只导入自己的备份。仅迁移设置可继续使用「导出存档 / 恢复存档」。
+
+启动时后台检查 GitHub 正式发布，成功后缓存 24 小时，也可在管理菜单手动检查。仅提示带 APK 附件、版本高于当前的正式版。支持跳过本版或稍后处理，不下载、不自动安装。发布 Android 更新建议使用 android-v1.2.0 格式标签，附同包名、同签名且 versionCode 递增的 APK。仅有 PC 压缩包的发布会被忽略。
 
 ## 离线库
 
@@ -66,7 +76,7 @@ native.ps1 固定 vgmstream 提交和 texture2ddecoder 1.0.6 的源码包哈希�
 离线库和对白测试：在仓库根目录运行以下命令。
 
 ~~~powershell
-javac -encoding UTF-8 --release 11 -d android/out/check android/src/CacheAccess.java android/src/UnityBundle.java android/src/Importer.java android/src/OfflineStore.java android/src/BatchImport.java android/src/ArchiveCheck.java android/src/Catalog.java android/tests/CacheCheck.java
+javac -encoding UTF-8 --release 11 -d android/out/check android/src/CacheAccess.java android/src/UnityBundle.java android/src/Importer.java android/src/OfflineStore.java android/src/BatchImport.java android/src/ArchiveCheck.java android/src/Catalog.java android/src/Portable.java android/src/ReleaseVersion.java android/tests/CacheCheck.java
 java -cp android/out/check org.dotabyss.player.CacheCheck
 javac -encoding UTF-8 --release 11 -d android/out/check android/src/Dialogue.java android/src/Scenery.java android/tests/DialogueCheck.java
 java -cp android/out/check org.dotabyss.player.DialogueCheck

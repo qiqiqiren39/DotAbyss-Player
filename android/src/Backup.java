@@ -43,24 +43,12 @@ final class Backup {
         host.worker.execute(()->{
             try{
                 if(code==EXPORT){
-                    JSONObject data=new JSONObject();
-                    for(Map.Entry<String,?> pair:prefs.getAll().entrySet()){
-                        try{set(prefs.edit(),pair.getKey(),pair.getValue());}
-                        catch(IOException ignored){continue;}
-                        data.put(pair.getKey(),pair.getValue());
-                    }
-                    byte[] bytes=new JSONObject().put("dotabyss",1).put("player",data).toString().getBytes(UTF_8);
-                    if(bytes.length>1024*1024)throw new IOException();
+                    byte[] bytes=encode(prefs);
                     try(OutputStream out=host.getContentResolver().openOutputStream(uri,"wt")){out.write(bytes);}
                     notice(host,"已导出收藏、进度和设置，不含剧情文件");
                 }else{
                     JSONObject file=Subtitles.read(host.getContentResolver().openInputStream(uri));
-                    if(file.getInt("dotabyss")!=1)throw new IOException();
-                    JSONObject data=file.getJSONObject("player");
-                    SharedPreferences.Editor edit=prefs.edit();
-                    for(Iterator<String> it=data.keys();it.hasNext();){
-                        String key=it.next();set(edit,key,data.get(key));
-                    }
+                    SharedPreferences.Editor edit=decode(prefs,file);
                     host.runOnUiThread(()->{
                         if(host.isFinishing()||host.isDestroyed())return;
                         new AlertDialog.Builder(host).setTitle("合并存档？")
@@ -71,5 +59,26 @@ final class Backup {
                 }
             }catch(Exception e){notice(host,code==EXPORT?"存档导出失败":"文件无效，未修改存档");}
         });
+    }
+
+    static byte[] encode(SharedPreferences prefs)throws Exception{
+        JSONObject data=new JSONObject();
+        for(Map.Entry<String,?> pair:prefs.getAll().entrySet()){
+            try{set(prefs.edit(),pair.getKey(),pair.getValue());}
+            catch(IOException ignored){continue;}
+            data.put(pair.getKey(),pair.getValue());
+        }
+        byte[] bytes=new JSONObject().put("dotabyss",1).put("player",data).toString().getBytes(UTF_8);
+        if(bytes.length>1024*1024)throw new IOException();
+        return bytes;
+    }
+    static SharedPreferences.Editor decode(SharedPreferences prefs,JSONObject file)throws Exception{
+        if(file.getInt("dotabyss")!=1)throw new IOException();
+        JSONObject data=file.getJSONObject("player");
+        SharedPreferences.Editor edit=prefs.edit();
+        for(Iterator<String> it=data.keys();it.hasNext();){
+            String key=it.next();set(edit,key,data.get(key));
+        }
+        return edit;
     }
 }

@@ -7,12 +7,15 @@ import java.util.*;
 /** Check the import manifest. Only immutable shared outputs may be linked. */
 final class ArchiveCheck {
     static Map<String,String> verify(File folder)throws IOException{
+        return verify(folder,folder.getName());
+    }
+    static Map<String,String> verify(File folder,String id)throws IOException{
         Map<String,String> shared=new HashMap<>();
         if(new File(folder,"story.txt").length()==0)throw new IOException("脚本缺失");
         File marker=new File(folder,"manifest.txt");
         if(!marker.isFile())throw new IOException("清单缺失，请重新导入");
         List<String> lines=Files.readAllLines(marker.toPath());
-        if(lines.isEmpty()||!lines.get(0).startsWith("v1 ")||!lines.get(0).endsWith(" "+folder.getName()))
+        if(lines.isEmpty()||!lines.get(0).startsWith("v1 ")||!lines.get(0).endsWith(" "+id))
             throw new IOException("清单编号不符");
         boolean script=false;
         for(String line:lines){

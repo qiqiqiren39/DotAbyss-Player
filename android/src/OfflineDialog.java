@@ -123,11 +123,15 @@ final class OfflineDialog extends BaseAdapter {
             if(count==refs.size())count--;
             bytes-=count*sharedSize.get(entry.getKey());
         }
+        confirmDelete(owner,chapters,ids,bytes,dialog::dismiss);
+    }
+
+    static void confirmDelete(Main owner,Chapters chapters,List<String> ids,long bytes,Runnable close){
         String what=ids.size()==1?chapters.title(ids.get(0))+" · "+ids.get(0):ids.size()+" 条剧情";
         new AlertDialog.Builder(owner).setTitle("删除 "+what+"？")
-            .setMessage("预计释放 "+format(bytes)+"。离线文件和本地字幕将删除，需重新导入才能播放。保留游戏原文件、收藏和进度。")
+            .setMessage("预计释放 "+Formatter.formatShortFileSize(owner,bytes)+"。离线文件和本地字幕将删除，需重新导入才能播放。保留游戏原文件、收藏和进度。")
             .setNegativeButton("取消",null)
-            .setPositiveButton("删除",(d,w)->{dialog.dismiss();owner.deleteOffline(ids);}).show();
+            .setPositiveButton("删除",(d,w)->{close.run();owner.deleteOffline(ids);}).show();
     }
 
     public int getCount(){return visible.size();}

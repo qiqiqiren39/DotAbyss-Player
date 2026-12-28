@@ -433,13 +433,18 @@ public final class Main extends Activity {
         message(text);
         if(autoplay)play(id);
     }
+    private Migration migration;
     @Override protected void onActivityResult(int code,int result,Intent intent){
         super.onActivityResult(code,result,intent);
         if(result==RESULT_OK&&intent!=null&&intent.getData()!=null)
-            Backup.handle(this,code,intent.getData());
+            if(Migration.handles(code)){
+                migration=new Migration(this);
+                migration.run(code,intent.getData());
+            }else Backup.handle(this,code,intent.getData());
     }
     public void onDestroy(){
         if(activeImport!=null)activeImport.close();
+        if(migration!=null)migration.stop();
         gallery.close();
         chapters.clear();
         if(discovery!=null)discovery.close();
