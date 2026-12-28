@@ -17,7 +17,7 @@ async function test(){
  await p.route('**/*',async route=>{
   const req=route.request()
   if(!req.url().startsWith(url))return route.abort()
-  if(req.method()==='POST')return route.fulfill({status:204})
+  if(req.url().endsWith('/api/state')&&req.method()==='POST')return route.fulfill({status:204})
   if(req.url().endsWith('/src/app.js'))return route.fulfill({contentType:'text/javascript',body:fs.readFileSync('src/app.js','utf8')+'\nwindow.viewer={app,loadStory,stopPlayerSession};'})
   return route.continue()
  })

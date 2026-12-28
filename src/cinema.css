@@ -143,3 +143,35 @@ body{font-family:"Segoe UI","Microsoft YaHei UI",sans-serif}button{transition:.2
  display:grid; place-items:center; background:#000; color:#eee6d7;
  opacity:0; font-size:.95rem; letter-spacing:.08em;
 }
+
+#scanPanel,#tasks,#bulk{background:linear-gradient(112deg,#292236,#1b1823);border:1px solid #ffffff12;border-radius:1rem;padding:1.3rem 1.6rem;margin-bottom:1rem}
+#scanPanel h1{font-size:1.8rem;margin:.4rem 0 0}
+#scanPanel small,#tasks strong,#scanCount{color:var(--accent)}
+#scanPanel small{letter-spacing:.18em;font-size:.75rem}
+#scanPanel p,#selectionCount,#tasks span,.saveRow label{color:#c4bed0}
+.scanTitle,.actions,.saveRow,#sourceSwitch{display:flex;flex-wrap:wrap;align-items:center;gap:.65rem}
+.scanTitle,.saveRow{justify-content:space-between}
+.actions span,#gamePath{flex:1;min-width:12rem}
+#tasks progress{width:100%;height:.55rem;accent-color:var(--accent);margin-top:.6rem}
+#tasks details{margin-top:.75rem;max-height:14rem;overflow:auto}
+#tasks summary,.saveRow label{cursor:pointer}
+#bulk{padding:.8rem 1.1rem;margin-bottom:1.4rem;font-size:.92rem}
+#sourceSwitch{margin-bottom:1rem}
+#sourceSwitch .chosen,.saveRow button:hover{background:#43374f;color:var(--accent)}
+.saveRow{gap:.35rem;margin-top:.75rem;font-size:.85rem}
+.saveRow input{accent-color:var(--accent);margin:0 .5em 0 0;vertical-align:middle;width:1.1em;height:1.1em}
+.saveRow button{padding:.5em .68em}
+.saveRow small{color:#f5aa97}
+.tile:has(input:checked) .art{box-shadow:0 0 0 2px var(--accent)}
+button:disabled{cursor:default;opacity:.52}
+.groupCover{width:100%;aspect-ratio:16/9;object-fit:cover}
+#hero .groupCover{display:none}
+#nav{overflow-x:auto}
+#scanPanel .gold,#bulk .gold{margin:0}
+@media(max-width:720px){#gamePath,#selectionCount{flex-basis:100%}#bulk,#scanPanel{padding:1rem}}
+
+#bulk .danger,#modal .danger{color:#ffcbbe;background:#532c33;border:1px solid #e1867855}
+#bulk .danger:enabled:hover,#modal .danger:hover{color:#fff2ed;background:#893d42}
+#filters [data-action="manage"]{color:var(--accent);border-color:#efd1a133}
+#bulk:has(.danger){position:sticky;top:4.9rem;z-index:8;border-color:#efd1a133}
+#grid .saveRow label:has(input:checked){color:var(--accent)}

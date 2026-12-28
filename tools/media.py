@@ -5,12 +5,13 @@ from threading import RLock
 from zipfile import ZipFile
 import json,io,re,hashlib
 from pathlib import Path
-from catalog import D,read
+from paths import OFFLINE,INDEX,LOCALE,PACKS,read
+from library import load,entry,stats,chapters
+from shared import asset_paths,indexes
 from import_scene import intact,digest,RECORDS,ASSETS
 from decode import moc,objects,fade,raw
 from clips import embedded
 from banks import wav
-from library import entry,stats,chapters
 
 def encode(obj):
  return json.dumps(obj,ensure_ascii=False,separators=(',',':')).encode()
@@ -24,10 +25,10 @@ def manifest(i,rev):
 def clips(p):
  return embedded(p)[1]
 
-def decode(ref):
+def decode(ref,source=None):
  h,kind,arg=ref
  if not re.fullmatch('[a-f0-9]{64}',h):raise ValueError('无效摘要')
- p=ASSETS/(h+'.bundle')
+ p=source[h] if source is not None else ASSETS/(h+'.bundle')
  if digest(p)!=h:raise ValueError('原包损坏')
  if kind=='moc':return moc(p)
  if kind=='wav':return wav(p,arg)
@@ -44,6 +45,7 @@ class Packs:
  def __init__(self,folder):
   self.opened={}
   self.files={}
+  self.lookup={}
   self.names={}
   self.ids=set()
   if not folder:return
@@ -54,6 +56,7 @@ class Packs:
     for key,h in meta['files'].items():
      if not re.fullmatch('[a-f0-9]{64}',h) or key in self.files:raise ValueError(key)
      self.files[key]=(p,h)
+     self.lookup[key.casefold()]=key
     self.names.update(meta.get('characters',{}))
     self.ids.update(meta['ids'])
  def get(self,key):
@@ -79,7 +82,7 @@ class Packs:
    name=lib['characterNames'].setdefault(i[:6],self.names[i[:6]])['cn']
    lines=json.loads(self.get(i+'/lines.json'))
    row.update(name=name,title=name+' · '+i,new=False,cn=any(x.get('text') for x in lines))
-   locale=D/'locale'/(i+'.json')
+   locale=LOCALE/(i+'.json')
    if locale.exists():
     table=read(locale)
     row.update(translation=table['version'],cn=row['cn'] or bool(table['table']))
@@ -91,24 +94,28 @@ class Packs:
 class Media:
  def __init__(self):
   self.lock=RLock()
+  self.packs=Packs(PACKS)
   self.stamp=None
   self.cache=OrderedDict()
   self.size=0
 
  def refresh(self):
-  path=D/'library.json'
-  stamp=path.stat().st_mtime_ns
+  stamp=INDEX.stat().st_mtime_ns if INDEX.exists() else 0
   if stamp==self.stamp:return
-  lib=read(path)
-  if lib.get('version')!=2:raise ValueError('请重新导入资源')
-  config=D/'userdata/packs.json'
-  packs=Packs(read(config)['folder'] if config.exists() else None)
+  lib=load()
   manifest.cache_clear()
-  self.library=encode(packs.merge(lib))
+  self.assets={name.casefold():p for name,p in asset_paths(OFFLINE/'data',lib.get('shared',{})).items()}
+  existing={}
+  for name in indexes({}):
+   p=OFFLINE/'data'/name
+   if p.is_file():existing[name]=read(p)
+  self.indexes=indexes(lib.get('shared',{}),existing)
+  self.emotions={p.parent.name for p in (OFFLINE/'data/emotion/charastand/parts').glob('*/meta.json')}
+  self.emotions.update(path.split('/')[-2] for path in list(self.assets)+list(self.packs.files)
+                       if 'emotion/charastand/parts/' in path and path.endswith('/meta.json'))
+  self.packs.merge(lib)
   self.records=lib['records']
-  if hasattr(self,'packs'):
-   for z in self.packs.opened.values():z.close()
-  self.packs=packs
+  self.library=encode({k:v for k,v in lib.items() if k not in ('shared','records')})
   self.cache.clear()
   clips.cache_clear()
   self.size=0
@@ -117,28 +124,28 @@ class Media:
  def resolve(self,path):
   if path=='library.json':return self.library
   if path.startswith('data/'):
-   local=D/path
-   if path in self.packs.files:
-    if not local.is_file():return self.packs.get(path)
-    if path.endswith('/index.json'):
-     public=read(local)
+   name=path[5:]
+   if name in self.indexes:
+    public=self.indexes[name].copy()
+    if path in self.packs.files:
      private=json.loads(self.packs.get(path))
      for k,v in private.items():
       if isinstance(v,dict):public[k]={**v,**public.get(k,{})}
       elif isinstance(v,list):public[k]=list({x['id']:x for x in v+public.get(k,[])}.values())
-     return encode(public)
+    return encode(public)
+   local=self.assets.get(name.casefold(),OFFLINE/path)
+   if local.is_file() and local.resolve().is_relative_to((OFFLINE/'data').resolve()):
+    return local.read_bytes()
+   packed=self.packs.lookup.get(path.casefold())
+   if packed:return self.packs.get(packed)
    raise KeyError(path)
   key=path.removeprefix('media/')
   i,_,name=key.partition('/')
   if i not in self.records:return self.packs.get(key)
   rev=self.records[i]
   rec=manifest(i,rev)
-  if name=='story.json':return encode(rec['story'])
-  if name=='lines.json':return b'[]'
   if name=='thumb.png':return (RECORDS/i/rev/name).read_bytes()
-  if name==rec['story']['live2d'].get('model3'):return encode(rec['model'])
-  return decode(rec['files'][name])
-
+  return scene_data(rec,name)
  def get(self,path):
   with self.lock:
    self.refresh()
@@ -151,3 +158,10 @@ class Media:
    while self.size>256*1024**2 or len(self.cache)>256:
     self.size-=len(self.cache.popitem(last=False)[1])
    return data
+
+
+def scene_data(rec,name,source=None):
+ if name=='story.json':return encode(rec['story'])
+ if name=='lines.json':return b'[]'
+ if name==rec['story']['live2d'].get('model3'):return encode(rec['model'])
+ return decode(rec['files'][name],source)

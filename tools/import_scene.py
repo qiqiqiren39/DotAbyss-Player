@@ -1,12 +1,12 @@
 """Publish immutable scene manifests. No decoded media except the thumbnail."""
-import hashlib,io,os,tempfile
-from decode import D,raw,moc,objects,script,fade,re,defaultdict,write,read
+import hashlib,io,tempfile
+from collections import defaultdict
+import re
+from decode import raw,moc,objects,script,fade
 from banks import tracks
 from clips import embedded
 
-STORE=D/'store'
-ASSETS=STORE/'assets'
-RECORDS=STORE/'records'
+from paths import ASSETS,RECORDS
 
 def digest(p):
  with p.open('rb') as f:return hashlib.file_digest(f,'sha256').hexdigest()
@@ -39,7 +39,13 @@ def intact(record):
  return all(re.fullmatch('[a-f0-9]{64}',h) and digest(ASSETS/(h+'.bundle'))==h
             for h in {record['scriptBundle'],*(v[0] for v in record['files'].values())})
 
-def convert(i,g):
+def thumbnail(p):
+ img=next(t for t in objects(p) if t.type.name=='Texture2D').read().image
+ img.thumbnail((640,360))
+ out=io.BytesIO();img.save(out,'PNG')
+ return out.getvalue()
+
+def convert(i,g,archive=archive):
  text=next(p for n,p in g.items() if '.txt_' in n)
  s=script(next(t.read().m_Script for t in objects(text) if t.type.name=='TextAsset'),i)
  if not s['messages']:raise ValueError('缺少对白')
@@ -57,9 +63,7 @@ def convert(i,g):
     files[path]=[h,'wav',k]
     for name in names:cues[name]=dict(name=name,path=path,category='bgv' if name.startswith('bgv') else 'voice',subsong=k)
   elif 'story_s_hmr_' in n and p:
-   img=next(t for t in objects(p) if t.type.name=='Texture2D').read().image
-   img.thumbnail((640,360))
-   out=io.BytesIO();img.save(out,'PNG');thumb=out.getvalue()
+   thumb=thumbnail(p)
   elif live and f'l2d_{i}.asset_' in n:
    moc(p)
    model=f'moc/l2d_{i}.moc3'

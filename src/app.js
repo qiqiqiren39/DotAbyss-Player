@@ -1,10 +1,8 @@
-const DATA_ROOT = './data/';
-
-const MEDIA_ROOT = './media/';
-const CHARA_DATA_ROOT = `${DATA_ROOT}chara/`;
-const CHARA_EMOTION_ROOT = `${DATA_ROOT}emotion/charastand/`;
+import {Catalogs,request} from './library.js';
+const catalogs=new Catalogs();
+let DATA_ROOT,MEDIA_ROOT,CHARA_DATA_ROOT,CHARA_EMOTION_ROOT,BG_DATA_ROOT;
 const EMOTION_KEYS = ["anger", "bepeevish", "dull", "elated", "exclamation", "exclaques", "flash", "flower", "heart", "imagination", "laugh", "panic", "question", "shock", "shy", "silence", "sleepy", "speak", "spirits", "sweat", "trouble", "twinkle"];
-const BG_DATA_ROOT = `${DATA_ROOT}backgrounds/novel/`;
+
 const LIVE2D_TAG = 'Live2DTag';
 const L2D_DEFAULT_IDLE_MOTION = 'scene01_loop';
 
@@ -42,14 +40,6 @@ const LIVE2D_STAGE_SCALE_X = 1;
 const SCENE_SHAKE_MAX_MS = 1800;
 
 
-function safeStorageGet(key) {
-  try { return window.localStorage?.getItem(key) || ''; } catch (_) { return ''; }
-}
-
-function safeStorageSet(key, value) {
-  try { window.localStorage?.setItem(key, value); } catch (_) {}
-}
-
 const el = {};
 const app = {
   index: null,
@@ -66,7 +56,7 @@ const app = {
   fastForward: false,
   fastForwardGeneration: 0,
   aspect169: false,
-  language: (safeStorageGet("dotabyss-language") === "ja" ? "ja" : "cn"),
+  language: 'cn',
   playerName: "",
   runToken: 0,
   asyncToken: 0,
@@ -85,7 +75,6 @@ document.addEventListener('DOMContentLoaded', async () => {
   app.controller = new NovelModelController();
   exposeManualReader();
   updateLanguageButtons();
-  await loadPlayerName();
   try{await loadIndex()}catch(e){document.querySelector('#grid').textContent='读取失败：'+e.message;throw e}
 });
 
@@ -177,24 +166,44 @@ function applyTextOpacity(value) {
 }
 
 async function loadIndex() {
-  app.index = await fetchJson('./library.json');
-  const characterIndex=await fetchJson(CHARA_DATA_ROOT+'index.json');
-  app.index.stories.forEach(s=>s.dataRoot=MEDIA_ROOT);
-  buildCharacterRooms(characterIndex.characters || []);
-  app.globalAudio = await loadGlobalAudioSources();
-  app.emotionAssets = await loadEmotionAssetsFromParts();
-  const backgroundIndex = await fetchJsonOptional(`${BG_DATA_ROOT}index.json`, { backgrounds: {} });
-  app.backgroundAssets = new Map(Object.entries(backgroundIndex.backgrounds || {}).map(([key, item]) => [normalizeAssetKey(key), item]));
-  el.storyCount.textContent = `${app.characters.length} characters / ${app.index.stories.length} rooms`;
+  await catalogs.refresh();
+  if(location.hash==='#scan'){tab='游戏扫描';catalogs.source='game'}
+  activateSource();
   await initCinema();
+  bindLibrary();
 }
 
-async function loadEmotionAssetsFromParts() {
-  const entries = await Promise.all(EMOTION_KEYS.map(async (id) => {
-    const item = await fetchJsonOptional(`${CHARA_EMOTION_ROOT}parts/${id}/meta.json`, null);
-    return item ? [normalizeAssetKey(id), item] : null;
-  }));
-  return new Map(entries.filter(Boolean));
+function activateSource(){
+  MEDIA_ROOT=catalogs.root;
+  DATA_ROOT=MEDIA_ROOT+'data/';
+  CHARA_DATA_ROOT=DATA_ROOT+'chara/';
+  CHARA_EMOTION_ROOT=DATA_ROOT+'emotion/charastand/';
+  BG_DATA_ROOT=DATA_ROOT+'backgrounds/novel/';
+  app.index=catalogs.active;
+  app.controller.scene.assetCache.clear();
+  buildCharacterRooms(catalogs.scanning?[]:catalogs.portraits);
+  if(person&&!get(person))person='';
+  el.storyCount.textContent=app.index.stories.length+' 个场景';
+}
+
+async function loadResources(meta){
+  const prepared=await catalogs.prepare(meta.id);
+  if(prepared.row){
+    const {translation,cn,partial}=prepared.row;
+    Object.assign(meta,{translation,cn,partial});
+  }
+  const emotions=prepared.emotions || EMOTION_KEYS;
+  const [audio,parts,backgrounds]=await Promise.all([
+    loadGlobalAudioSources(),
+    Promise.all(emotions.map(async id=>{
+      const item=await fetchJsonOptional(CHARA_EMOTION_ROOT+'parts/'+id+'/meta.json',null);
+      return item?[normalizeAssetKey(id),item]:null;
+    })),
+    fetchJsonOptional(BG_DATA_ROOT+'index.json',{backgrounds:{}})
+  ]);
+  app.globalAudio=audio;
+  app.emotionAssets=new Map(parts.filter(Boolean));
+  app.backgroundAssets=new Map(Object.entries(backgrounds.backgrounds||{}).map(([key,item])=>[normalizeAssetKey(key),item]));
 }
 
 function buildCharacterRooms(characterEntries) {
@@ -256,17 +265,8 @@ async function loadGlobalAudioSources() {
   return { sources };
 }
 
-async function loadPlayerName() {
-  app.playerName = safeStorageGet('dotabyss-player-name') || '';
-}
-
 function editPlayerName() {
-  const next = window.prompt('请输入主角名字：', app.playerName || '');
-  if (next == null) return;
-  const name = next.trim();
-  app.playerName = name;
-  safeStorageSet('dotabyss-player-name', name);
-  fetch('/__player_name', { method: 'POST', headers: { 'Content-Type': 'text/plain; charset=utf-8' }, body: name }).catch(() => {});
+  settings();
 }
 
 function replacePlayerName(text) {
@@ -366,6 +366,8 @@ async function loadStory(storyId, resume=-1) {
   }
   app.storyMeta = meta;
 
+  await loadResources(meta);
+  if(session!==seekSession)return;
   const loaded = await loadStoryData(meta);
   if (session!==seekSession) return;
   const storyData = loaded.data;
@@ -6190,7 +6192,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
 
 const $=q=>document.querySelector(q), esc=escapeHtml;
-let prefs={stars:[],progress:{},options:{}},tab='首页',filter='全部场景',query='',person='',chain=[],saving=Promise.resolve(),idle,busy=false,noticeTimer;
+let prefs={stars:[],progress:{},options:{}},tab='离线库',filter='全部场景',query='',person='',chain=[],saving=Promise.resolve(),idle,busy=false,noticeTimer;
 const playing=()=>$('.reader-shell').dataset.view==='player';
 const get=id=>app.index.stories.find(s=>s.id===id);
 const fav=id=>prefs.stars.includes(id);
@@ -6218,51 +6220,61 @@ function recordPosition(){
  prefs.last=id;prefs.progress[id]={at:app.current,time:Date.now(),pct:Math.round(100*(app.current+1)/app.script.commands.length)};save();
 }
 function portrait(c){
+ if(catalogs.scanning){
+  const cover=c?.rooms.find(x=>x.thumb)?.thumb;
+  return cover?'<img class="groupCover" loading="lazy" src="'+esc(cover)+'">':'';
+ }
  return c?.bodyPath?'<span class="character-portrait-wrap"><span class="character-portrait-stage"><span class="character-portrait-body"><img loading="lazy" class="character-portrait-body-image" src="'+c.bodyPath+'"><img loading="lazy" class="character-portrait-face-image" style="visibility:hidden"></span></span></span>':'';
 }
 function character(s){return app.characters.find(c=>c.id===storyCharacterId(s))}
 function render(){
- const home=tab==='首页',detail=!!person,resource=tab==='资源管理';
+ const home=tab==='离线库',detail=!!person,resource=tab==='资源管理';
  document.querySelectorAll('#nav [data-tab]').forEach(b=>b.classList.toggle('selected',b.dataset.tab===tab));
  const hero=$('#hero'),filters=$('#filters');
  const s=detail?get(person):get(prefs.last)||app.index.stories.find(x=>x.live&&x.new&&x.thumb)||app.index.stories.find(x=>x.live)||app.index.stories[0];
- hero.hidden=!(home||detail);
+ hero.hidden=managing||!s||!(home||detail);
+ renderLibraryTools();
  if(!hero.hidden){
  const rooms=app.roomsByCharacter.get(storyCharacterId(s));
  const cover=s.thumb||rooms.find(x=>x.thumb)?.thumb;
- hero.style.setProperty('--cover',cover?'url("../'+cover+'")':'none');
+ hero.style.setProperty('--cover',cover?'url("'+cover+'")':'none');
  hero.innerHTML='<div class="heroCopy"><small>◆　'+(detail?'角色档案　/　'+rooms.length+' 个场景':pos(s.id)>=0?'继续观看　/　'+prefs.progress[s.id].pct+'%':'本期精选　/　PC 新收录')+'</small><h1>'+esc(displayName(s))+'</h1><p>'+chapter(s)+'　 ·　 '+tags(s)+'</p>'+
  (detail?'<button class="gold" data-chain="'+s.id+'">▶　从头连续播放</button> <button data-tab="角色">所有角色</button>':'<button class="gold" data-play="'+s.id+'">▶　'+(pos(s.id)>=0?'继续播放':'立即播放')+'</button> <button data-person="'+s.id+'">角色详情　›</button>')+'</div>'+
  (detail?portrait(character(s)):'<div class="heroIndex">D O T　 /　'+s.id+'</div>');
- if(detail)hydrateCharacterPortrait(hero,character(s));
+ if(detail&&!catalogs.scanning)hydrateCharacterPortrait(hero,character(s));
  }
  filters.innerHTML=resource?'<h2>资源管理</h2>':(home?'':('<h2>'+esc(detail?'章节目录':tab)+'</h2>'))+
- (tab==='角色'&&!detail?'':['全部场景','最新收录','Live2D','中文','日文原版','剧情'].map(k=>'<button data-filter="'+k+'" class="'+(filter===k?'chosen':'')+'">'+k+'</button>').join(''))+
+ (tab==='角色'&&!detail?'':['全部场景',...(catalogs.scanning?['未离线','已离线']:['最新收录']),'Live2D','中文','日文原版','剧情'].map(k=>'<button data-filter="'+k+'" class="'+(filter===k?'chosen':'')+'">'+k+'</button>').join(''))+
  '<span></span><input id="search" type="search" aria-label="搜索" placeholder="搜索角色或场景编号" value="'+esc(query)+'">';
+ if(home){
+  const action=document.createElement('button');
+  action.dataset.action='manage';
+  action.textContent=managing?'完成管理':'管理离线 CG';
+  action.classList.toggle('chosen',managing);
+  filters.prepend(action);
+ }
  if(!resource)$('#search').oninput=e=>{query=e.target.value;cards()};
  cards();
 }
 function cards(){
  const grid=$('#grid'),index=app.index;
  grid.className='';
- if(tab==='资源管理'){
- const t=index.stats;
- grid.innerHTML='<section class="report"><h2>'+t.total+' 个场景　·　'+t.characters+' 位角色</h2><p>'+t.live+' 个 Live2D　 /　'+t.cn+' 个中文场景（'+(100*t.cn/t.total).toFixed(1)+'%）　 /　'+t.pc+' 个使用 PC 资源</p><p>请先在游戏内完成批量下载。</p><p><a class="gold" href="setup.html">更新资源 / 更换游戏目录</a></p><h3>未收录 · '+Object.keys(index.missing).length+'</h3>'+Object.entries({...index.missing,...index.failed}).map(([id,msg])=>'<p>'+id+'　 '+esc(msg)+'</p>').join('')+'</section>';return;
- }
+ if(tab==='资源管理'){renderReport(grid);return}
  let list=index.stories.filter(s=>[s.id,...(nameEntry(s)?.aliases||[s.name,s.alias])].some(x=>x.toLowerCase().includes(query.trim().toLowerCase())));
  if(person)list=list.filter(s=>s.id.slice(0,6)===person.slice(0,6));
  if(tab==='收藏')list=list.filter(s=>fav(s.id));
  if(tab==='最近观看')list=list.filter(s=>pos(s.id)>=0).sort((a,b)=>prefs.progress[b.id].time-prefs.progress[a.id].time);
  else if(!person)list.sort((a,b)=>Number(b.live)-Number(a.live)||Number(b.new)-Number(a.new)||b.id.localeCompare(a.id));
- if(filter!=='全部场景')list=list.filter(s=>({'最新收录':s.new,Live2D:s.live,'中文':s.cn,'日文原版':!s.cn,'剧情':!s.live})[filter]);
+ if(filter!=='全部场景')list=list.filter(s=>({'未离线':s.new,'已离线':!s.new,'最新收录':s.new,Live2D:s.live,'中文':s.cn,'日文原版':!s.cn,'剧情':!s.live})[filter]);
+ renderSelection(list);
  if(tab==='角色'&&!person){
  grid.className='people';const seen=new Set();
  list=list.filter(s=>{const id=storyCharacterId(s);if(seen.has(id))return false;seen.add(id);return true});
  grid.innerHTML=list.map(s=>'<button class="cast" data-person="'+s.id+'">'+portrait(character(s))+'<b>'+esc(displayName(s))+'</b><small>'+character(s).rooms.length+' 个场景</small></button>').join('');
- grid.querySelectorAll('.cast').forEach((b,i)=>hydrateCharacterPortrait(b,character(list[i])));
- }else grid.innerHTML=list.map(s=>'<div class="tile"><button class="art" data-play="'+s.id+'" title="'+s.id+'">'+(s.thumb?'<img loading="lazy" decoding="async" src="'+s.thumb+'">':portrait(character(s)))+'<em>'+ (s.new?'新 · ':'')+(s.live?'Live2D':'剧情')+'</em><i>▶</i><u style="width:'+(prefs.progress[s.id]?.pct||0)+'%"></u></button><button class="heart" data-star="'+s.id+'" aria-label="收藏">'+(fav(s.id)?'♥':'♡')+'</button><button class="caption" data-person="'+s.id+'">'+esc(displayName(s))+'　<small>'+chapter(s)+'</small></button><div class="sub">'+(s.cn?'中文 / 日文':'日文')+(s.voices?'　语音':'')+'　 ·　'+s.id+'</div></div>').join('');
+ if(!catalogs.scanning)grid.querySelectorAll('.cast').forEach((b,i)=>hydrateCharacterPortrait(b,character(list[i])));
+ }else grid.innerHTML=list.map(s=>'<div class="tile"><button class="art" data-play="'+s.id+'" title="'+s.id+'">'+(s.thumb?'<img loading="lazy" decoding="async" src="'+s.thumb+'">':portrait(character(s)))+'<em>'+ (catalogs.scanning?(s.new?'未离线 · ':'已离线 · '):s.new?'新 · ':'')+(s.live?'Live2D':'剧情')+'</em><i>▶</i><u style="width:'+(prefs.progress[s.id]?.pct||0)+'%"></u></button><button class="heart" data-star="'+s.id+'" aria-label="收藏">'+(fav(s.id)?'♥':'♡')+'</button><button class="caption" data-person="'+s.id+'">'+esc(displayName(s))+'　<small>'+chapter(s)+'</small></button><div class="sub">'+(s.cn?'中文 / 日文':'日文')+(s.voices?'　语音':'')+'　 ·　'+s.id+'</div>'+saveActions(s)+'</div>').join('');
  grid.querySelectorAll('.art .character-portrait-wrap').forEach(n=>hydrateCharacterPortrait(n.parentNode,character(get(n.parentNode.dataset.play))));
- if(!list.length)grid.innerHTML='<p class="empty">这里暂时没有场景</p>';
+ if(!list.length)emptyGrid(grid);
 }
 
 
@@ -6280,12 +6292,12 @@ function wake(){
 function syncTop(){
  const s=app.storyMeta;
  if(!s)return;
- $('#now').textContent=displayName(s)+'　/　'+chapter(s);
+ $('#now').textContent=(catalogs.scanning?'游戏版　':'离线版　')+displayName(s)+'　/　'+chapter(s);
  $('#star').textContent=fav(s.id)?'♥ 已收藏':'♡ 收藏';
  $('#lang').textContent=app.language==='ja'?'日本語':!s.cn?'中文名 · 日文正文':s.partial?'部分中文':'中文';
 }
 function leaveCinema(){
- stopPlayerSession();chain=[];showView('characters');
+ stopPlayerSession();chain=[];showView('characters');activateSource();
  document.body.classList.remove('quiet','idle','noText');$('#hide').textContent='隐藏对白';render();wake();
 }
 async function playScene(id,resume=true){
@@ -6387,6 +6399,7 @@ async function initCinema(){
  document.addEventListener('click',e=>{
   const b=e.target.closest('button');if(!b)return;
   const d=b.dataset;
+  if(handleLibraryButton(b))return;
   if(d.settings!==undefined)return settings();
   if(d.jump){$('#modal').close();return jumpTo(Number(d.jump))}
   if(d.star)return toggleStar(d.star);
@@ -6397,6 +6410,10 @@ async function initCinema(){
   }
   if(d.filter){filter=d.filter;render();return}
   if(d.tab||d.person){
+   exitManagement();
+   if(d.tab&&d.tab!=='游戏扫描'&&!(d.tab==='角色'&&person))catalogs.source='offline';
+   if(d.tab==='游戏扫描')catalogs.source='game';
+   activateSource();
    person=d.person||'';tab=d.tab||'角色';filter='全部场景';query='';
    render();$('#characterView').scrollTop=0;
   }
@@ -6791,4 +6808,178 @@ async function replayTo(index,mode='seek') {
       queueAuto();
     }
   }
+}
+
+// Catalog controls stay mounted across source switches and task updates.
+let visibleIds=[],pollTimer,dismissedTask=false,managing=false;
+const removal=new Set();
+function exitManagement(){
+ managing=false;removal.clear();
+}
+function confirmRemoval(){
+ const rows=app.index.stories.filter(row=>row.pc&&removal.has(row.id));
+ if(!rows.length||catalogs.running)return;
+ const ids=rows.map(s=>s.id);
+ const names=rows.slice(0,5).map(s=>esc(displayName(s))+' · '+s.id).join('<br>');
+ modal('<h2>删除 '+ids.length+' 段离线 CG？</h2><p>'+names+(ids.length>5?'<br>… 共 '+ids.length+' 段':'')+
+  '</p><p>将删除所选剧情的本地文件、字幕和不再使用的公共素材。资源包、游戏缓存、收藏和进度会保留。删除后需要重新扫描游戏才能再次保存。</p>'+
+  '<div class="actions"><button id="keepScenes" autofocus>取消</button><button class="danger" id="removeScenes">确认删除 '+ids.length+' 段</button></div>');
+ $('#keepScenes').onclick=()=>$('#modal').close();
+ $('#removeScenes').onclick=()=>{
+  $('#modal').close();
+  runLibraryTask(()=>request('delete',{ids}));
+ };
+}
+function bindLibrary(){
+ $('#gamePath').value=catalogs.path;
+ $('#browseGame').onclick=async()=>{
+  try{const v=await request('browse',{});if(v.game)$('#gamePath').value=v.game}
+  catch(e){notice(e.message)}
+ };
+ $('#scanGame').onclick=()=>runLibraryTask(()=>request('scan',{game:$('#gamePath').value.trim()}));
+ $('#grid').addEventListener('change',e=>{
+  const id=e.target.dataset.select;
+  if(!id)return;
+  const selection=managing?removal:catalogs.selected;
+  if(e.target.checked)selection.add(id);else selection.delete(id);
+  updateSelection();
+ });
+ if(catalogs.running)pollTask();
+}
+function renderLibraryTools(){
+ $('#scanPanel').hidden=tab!=='游戏扫描';
+ $('#scanCount').textContent=catalogs.game.session?
+  catalogs.game.stats.characters+' 位角色　/　'+catalogs.game.stories.length+' 段剧情':'尚未扫描';
+ $('#scanGame').textContent=catalogs.game.session?'重新扫描':'扫描游戏';
+ $('#sourceSwitch').hidden=!['角色','收藏','最近观看'].includes(tab);
+ for(const b of document.querySelectorAll('[data-source]'))b.classList.toggle('chosen',b.dataset.source===catalogs.source);
+ $('#bulk').hidden=true;
+ renderTask();
+}
+function renderTask(){
+ const panel=$('#tasks'),t=catalogs.task;
+ panel.hidden=dismissedTask||t.phase==='idle'||!t.message;
+ const counts=t.total&&t.kind!=='delete'?'　'+t.done+' / '+t.total+'　成功 '+t.success+'　失败 '+Object.keys(t.failed||{}).length:'';
+ const errors=Object.entries(t.failed||{});
+ panel.innerHTML='<div class="actions"><strong>'+esc(t.message||'')+'</strong><span>'+counts+'</span>'+
+  (catalogs.running?(t.committing?'':'<button data-action="cancel">取消任务</button>'):'<button data-action="dismiss">关闭</button>')+'</div>'+
+  (catalogs.running?'<progress '+(t.total?'max="'+t.total+'" value="'+t.done+'"':'')+'></progress>':'')+
+  (errors.length?'<details><summary>查看失败明细</summary>'+errors.map(([id,msg])=>'<p>'+esc(id)+'　'+esc(msg)+'</p>').join('')+'</details>':'');
+ for(const n of document.querySelectorAll('#scanGame,#browseGame,#gamePath,[data-save],[data-group],[data-action="sync"]'))n.disabled=catalogs.running;
+}
+async function runLibraryTask(start){
+ if(catalogs.running)return;
+ try{
+  dismissedTask=false;
+  catalogs.task=await start();
+  renderTask();
+  updateSelection();
+  $('#characterView').scrollTop=0;
+  pollTask();
+ }catch(e){notice(e.message)}
+}
+async function pollTask(){
+ clearTimeout(pollTimer);
+ try{
+  catalogs.task=await request('tasks');
+  renderTask();
+  if(catalogs.running){pollTimer=setTimeout(pollTask,550);return}
+  const t=catalogs.task;
+  await catalogs.refresh();
+  if(t.kind==='scan'&&t.phase==='done'){
+   $('#gamePath').value=catalogs.path;
+   if(catalogs.scanning){query='';filter='全部场景'}
+  }
+  if(t.kind==='delete'&&t.phase==='done')exitManagement();
+  if(t.kind==='save'&&t.phase==='done')catalogs.selected=new Set(Object.keys(t.failed));
+  if(!playing()){activateSource();render()}
+ }catch(e){notice(e.message);pollTimer=setTimeout(pollTask,2500)}
+}
+function saveActions(s){
+ if(managing){
+  if(!s.pc)return '<div class="saveRow"><small>PACK · 已保护</small></div>';
+  return '<div class="saveRow"><label><input type="checkbox" data-select="'+s.id+'" '+(removal.has(s.id)?'checked':'')+'>选择删除</label></div>';
+ }
+ if(!catalogs.scanning)return '';
+ const id=s.id;
+ return '<div class="saveRow"><label><input type="checkbox" data-select="'+id+'" '+(catalogs.selected.has(id)?'checked':'')+'>选择</label>'+
+  (s.missing?'<small>'+esc(s.missing)+'</small>':'<button data-save="'+id+'" '+(catalogs.running?'disabled':'')+'>'+(s.new?'保存离线':'更新离线')+'</button>')+
+  '<button data-group="'+id+'" '+(catalogs.running?'disabled':'')+'>角色整组</button></div>';
+}
+function renderSelection(list){
+ const bar=$('#bulk');
+ if(managing){
+  visibleIds=list.filter(s=>s.pc).map(s=>s.id);
+  // Never keep a hidden selection when narrowing the deletion filter.
+  const visible=new Set(visibleIds);
+  for(const id of removal)if(!visible.has(id))removal.delete(id);
+  bar.hidden=false;
+  bar.innerHTML='<div class="actions"><span id="selectionCount"></span><button data-action="all">全选当前结果</button>'+
+   '<button data-action="clear">取消选择</button><button class="danger" data-action="delete">删除所选</button></div>';
+  updateSelection();
+  return;
+ }
+ visibleIds=list.map(s=>s.id);
+ bar.hidden=!catalogs.scanning||!catalogs.game.session;
+ if(bar.hidden)return;
+ bar.innerHTML='<div class="actions"><span id="selectionCount"></span><button data-action="all">全选当前结果</button>'+
+  '<button data-action="clear">取消选择</button>'+(person?'<button data-group="'+person+'">保存角色整组</button>':'')+
+  '<button class="gold" data-action="save">保存到离线库</button></div>';
+ updateSelection();
+}
+function updateSelection(){
+ const count=$('#selectionCount');
+ if(!count||$('#bulk').hidden)return;
+ if(managing){
+  count.textContent='可删除 '+visibleIds.length+' 段　已选 '+removal.size+' 段　资源包已保护';
+  $('[data-action="delete"]').disabled=!removal.size||catalogs.running;
+  return;
+ }
+ if(!$('[data-action="save"]'))return;
+ const ids=[...catalogs.selected];
+ count.textContent='当前 '+visibleIds.length+' 段　已选 '+ids.length+' 段，其中已离线 '+ids.filter(i=>catalogs.saved.has(i)).length+' 段';
+ $('[data-action="save"]').disabled=!ids.length||catalogs.running;
+}
+function handleLibraryButton(b){
+ const d=b.dataset;
+ if(d.action==='manage'){
+  if(managing)exitManagement();else managing=true;
+  render();
+ }else if(d.action==='delete'){
+  confirmRemoval();
+ }else if(d.source){
+  catalogs.source=d.source;filter='全部场景';person='';activateSource();render();
+ }else if(d.save||d.group||d.action==='save'){
+  const ids=d.group?catalogs.group(d.group):d.save?[d.save]:[...catalogs.selected];
+  runLibraryTask(()=>catalogs.save(ids));
+ }else if(d.action==='all'||d.action==='clear'){
+  const selection=managing?removal:catalogs.selected;
+  if(d.action==='all')visibleIds.forEach(id=>selection.add(id));
+  else selection.clear();
+  document.querySelectorAll('[data-select]').forEach(n=>n.checked=selection.has(n.dataset.select));
+  updateSelection();
+ }else if(d.action==='sync')runLibraryTask(()=>request('sync',{}));
+ else if(d.action==='cancel'){
+  b.disabled=true;b.textContent='等待当前文件完成…';
+  request('tasks',{cancel:true}).catch(e=>notice(e.message));
+ }else if(d.action==='dismiss'){dismissedTask=true;$('#tasks').hidden=true}
+ else if((d.play||d.chain)&&catalogs.running&&catalogs.task.kind==='delete')notice('请等待删除完成');
+ else if((d.play||d.chain)&&catalogs.scanning&&catalogs.running&&catalogs.task.kind==='scan')notice('请等待扫描完成');
+ else return false;
+ return true;
+}
+function emptyGrid(grid){
+ const noLibrary=!app.index.stories.length;
+ const msg=catalogs.scanning?'请先扫描游戏，扫描结果只在本次运行中保留。':'离线库暂时为空。扫描游戏后，选择喜欢的剧情保存到这里。';
+ grid.innerHTML='<div class="empty">'+(noLibrary?msg:'没有符合条件的剧情')+
+  (noLibrary&&tab!=='游戏扫描'?'　<button data-tab="游戏扫描">前往游戏扫描</button>':'')+'</div>';
+}
+function renderReport(grid){
+ const t=catalogs.offline.stats,g=catalogs.game;
+ const failures={...g.missing,...g.failed};
+ grid.innerHTML='<section class="report"><h2>离线库　'+t.total+' 段剧情</h2><p>'+t.characters+' 位角色　 /　'+t.live+' 段 Live2D　 /　'+t.cn+' 段中文</p>'+
+  '<p>迁移前请退出播放器，将整个 PlayerData 文件夹复制到新播放器目录。</p>'+
+  '<button class="gold" data-tab="游戏扫描">游戏扫描</button><button data-action="sync" '+(catalogs.running?'disabled':'')+'>同步中文</button>'+
+  '<h3>本次游戏扫描　'+(g.session?g.stories.length+' 段，缺件 '+Object.keys(failures).length+' 段':'尚未扫描')+'</h3>'+
+  Object.entries(failures).map(([i,msg])=>'<p>'+esc(i)+'　'+esc(msg)+'</p>').join('')+'</section>';
 }

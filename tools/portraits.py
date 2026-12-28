@@ -1,5 +1,6 @@
 """Restore the transparent borders removed from Unity face sprites."""
-from decode import D, R, objects, read, write
+from paths import D, OFFLINE, R, read, write
+from decode import objects
 from PIL import Image, ImageStat, ImageChops
 from pathlib import Path
 import re
@@ -123,7 +124,7 @@ def audit(bundles):
         if match and p and Path(p).is_file():
             lookup[match[1]] = p
     rows = {}
-    for file in sorted((D/'data/chara').glob('*/meta.json')):
+    for file in sorted((OFFLINE/'data/chara').glob('*/meta.json')):
         key = file.parent.name
         try:
             with tempfile.TemporaryDirectory(dir=D/'staging') as tmp:
@@ -147,4 +148,5 @@ def audit(bundles):
 
 
 if __name__ == '__main__':
-    audit(read(R/'bundles.json'))
+    from catalog import scan,locate
+    audit(scan(locate())[2])

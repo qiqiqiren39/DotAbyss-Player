@@ -3,11 +3,21 @@ from pathlib import Path
 import os, json, threading, time, urllib.parse, sys, webbrowser, shutil
 import setup_ui,re
 from media import Media
-media=Media()
-root=Path(__file__).resolve().parents[1]
+from paths import D as root, STATE as state, LOCALE, STAGING, initialize, write, read
+from tasks import Tasks
+from catalog import selected
+import tempfile,msvcrt
 os.chdir(root)
-state=root/'userdata/library.json'
-state.parent.mkdir(exist_ok=True)
+
+def cleanup():
+ for p in STAGING.glob('session-*'):
+  if not p.is_dir() or p.is_symlink() or p.is_junction():continue
+  try:
+   with (p/'active.lock').open('a+b') as f:
+    msvcrt.locking(f.fileno(),msvcrt.LK_NBLCK,1)
+   shutil.rmtree(p)
+  except OSError:pass
+
 lock=threading.Lock()
 last=time.monotonic()
 class Server(ThreadingHTTPServer):
@@ -27,25 +37,43 @@ class Handler(SimpleHTTPRequestHandler):
   self.send_response(200);self.send_header('Content-Type','application/json; charset=utf-8');self.send_header('Content-Length',str(len(body)));self.end_headers()
   if self.command!='HEAD':self.wfile.write(body)
  def do_POST(self):
-  if not self.allowed() or self.path not in ('/api/state','/api/browse','/api/import') or self.headers.get('Origin')!='http://'+host or self.headers.get_content_type()!='application/json':return self.send_error(403)
-  n=int(self.headers.get('Content-Length','0'))
-  if not 0<n<4194304:return self.send_error(413)
-  data=json.loads(self.rfile.read(n))
-  if not isinstance(data,dict):return self.send_error(400)
-  if self.path=='/api/browse':
-   try:return self.reply(setup_ui.browse())
-   except Exception:return self.reply(dict(error='请手动输入游戏安装路径'))
-  if self.path=='/api/import':return self.reply(setup_ui.start(data.get('game')))
-  with lock:
-   tmp=state.with_suffix('.tmp')
-   tmp.write_text(json.dumps(data,ensure_ascii=False),encoding='utf8')
-   if state.exists():shutil.copyfile(state,state.with_suffix('.bak'))
-   tmp.replace(state)
-  self.send_response(204);self.end_headers()
+  if not self.allowed() or self.headers.get('Origin')!='http://'+host or self.headers.get_content_type()!='application/json':return self.send_error(403)
+  try:
+   n=int(self.headers.get('Content-Length','0'))
+   if not 0<n<4194304:return self.send_error(413)
+   data=json.loads(self.rfile.read(n))
+   if not isinstance(data,dict):return self.send_error(400)
+   route=self.path
+   if route=='/api/browse':return self.reply(setup_ui.browse())
+   if route in ('/api/scan','/api/save','/api/sync','/api/delete'):return self.reply(tasks.start(route[5:],data))
+   if route=='/api/tasks' and data.get('cancel'):
+    tasks.cancel.set()
+    return self.reply(tasks.info())
+   if route=='/api/prepare':
+    i=data['id']
+    if not re.fullmatch(r'\d{11}',i):raise ValueError('无效剧情编号')
+    if data['source']=='game':return self.reply(tasks.current(data.get('session')).prepare(i))
+    if data['source']!='offline':raise ValueError('无效来源')
+    media.get('media/'+i+'/story.json')
+    return self.reply(dict(ok=True,emotions=sorted(media.emotions)))
+   if route!='/api/state':return self.send_error(404)
+   with lock:
+    if state.exists():shutil.copyfile(state,state.with_suffix('.bak'))
+    write(state,data)
+   self.send_response(204);self.end_headers()
+  except Exception as exc:
+   self.reply(dict(error=str(exc) or type(exc).__name__))
  def send_media(self,key):
-  try:data=media.get(key)
-  except (KeyError,FileNotFoundError):
-   if key.startswith('data/'):return super().send_head()
+  try:
+   if key.startswith('game/'):
+    _,token,path=key.split('/',2)
+    data=tasks.current(token).get(path)
+   elif key.startswith('offline/'):
+    path=key[8:]
+    data=media.get(path if path.startswith('data/') else 'media/'+path)
+   elif key=='library.json':data=media.get(key)
+   else:return self.send_error(404)
+  except (KeyError,FileNotFoundError,ValueError):
    return self.send_error(404)
   except Exception as exc:
    print('资源读取失败',key,exc,flush=True)
@@ -75,33 +103,36 @@ class Handler(SimpleHTTPRequestHandler):
   if not self.allowed():return self.send_error(403)
   if self.path=='/__launcher_ping':
    last=time.monotonic();self.send_response(204);self.end_headers();return
-  if self.path=='/api/import':
-   last=time.monotonic()
-   return self.reply(setup_ui.info())
+  if self.path=='/api/library':return self.send_media('library.json')
+  if self.path=='/api/scan':
+   session=tasks.session
+   return self.reply(dict(game=selected(),library=session.lib if session else None,task=tasks.info()))
+  if self.path=='/api/tasks':return self.reply(tasks.info())
   if self.path=='/api/state':
-   with lock: b=state.read_bytes() if state.exists() else b'{}'
-   self.send_response(200);self.send_header('Content-Type','application/json');self.send_header('Content-Length',str(len(b)));self.end_headers()
-   if self.command=='GET':self.wfile.write(b)
-   return
+   with lock:return self.reply(read(state) if state.exists() else {})
+  key=urllib.parse.unquote(urllib.parse.urlsplit(self.path).path).lstrip('/')
+  if any(x in ('.','..') for x in key.split('/')) or any(x in key for x in ('\\',':','\0')):return self.send_error(403)
+  if key.startswith('media/'):return self.send_media(key[6:])
+  if re.fullmatch(r'locale/\d{11}\.json',key):
+   p=LOCALE/key[7:]
+   return self.reply(read(p)) if p.exists() else self.send_error(404)
+  if not key:self.path='/index.html'
   p=Path(self.translate_path(self.path)).resolve()
-  if p==root:
-   if not setup_ui.installed():
-    self.send_response(302);self.send_header('Location','/setup.html');self.end_headers();return
-   p=root/'index.html'
-  if not p.is_relative_to(root):return self.send_error(403)
-  key=p.relative_to(root).as_posix()
-  if key=='library.json' or key.startswith('media/'):return self.send_media(key)
-  if key.startswith('data/') and (not p.is_file() or key.endswith('/index.json')):return self.send_media(key)
-  if key.startswith('locale/') and p.suffix=='.json':return super().send_head()
-  if p.relative_to(root).parts[0] not in ('setup.html','index.html','library.json','style.css','src','assets','vendor','icons','data'):return self.send_error(403)
+  if not p.is_relative_to(root) or not p.is_file() or p.relative_to(root).parts[0] not in ('setup.html','index.html','style.css','src','vendor','icons'):return self.send_error(403)
   return super().send_head()
  def do_GET(self):
   try:super().do_GET()
   except (BrokenPipeError,ConnectionResetError,ConnectionAbortedError):pass
 if __name__=='__main__':
- with Server(('127.0.0.1',0),Handler) as srv:
+ initialize()
+ cleanup()
+ media=Media()
+ with tempfile.TemporaryDirectory(prefix='session-',dir=STAGING,ignore_cleanup_errors=True) as td, (Path(td)/'active.lock').open('a+b') as active, Server(('127.0.0.1',0),Handler) as srv:
+  msvcrt.locking(active.fileno(),msvcrt.LK_NBLCK,1)
+  tasks=Tasks(Path(td))
   host='127.0.0.1:'+str(srv.server_port)
   url='http://'+host+'/'
-  webbrowser.open(url+('setup.html' if '--update' in sys.argv else ''))
+  webbrowser.open(url+('#scan' if '--update' in sys.argv else ''))
   srv.timeout=2
-  while setup_ui.status['phase']=='running' or time.monotonic()-last<300:srv.handle_request()
+  last=time.monotonic()
+  while tasks.info()['phase']=='running' or time.monotonic()-last<60:srv.handle_request()

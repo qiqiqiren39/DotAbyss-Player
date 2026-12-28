@@ -1,4 +1,5 @@
-from decode import *
+from decode import objects
+from paths import write
 from portraits import stage_png
 
 def xy(vec):
@@ -25,21 +26,3 @@ def export(key,p,folder):
  if not parts:raise ValueError('缺少表情特效图层')
  root=dict(anchoredPosition=xy(rect.m_AnchoredPosition),sizeDelta=xy(rect.m_SizeDelta),pivot=xy(rect.m_Pivot),localScale=xy(rect.m_LocalScale))
  write(folder/'meta.json',dict(rootRect=root,id=key,parts=parts,duration=duration))
-
-def emotions(bundles,versions,errors,required):
- for n,p in bundles.values():
-  m=re.search(r'charastand_prefabs_emo_([a-z]+)\.prefab_',n)
-  if not m:continue
-  key=m[1]
-  if key not in required:continue
-  folder=D/'data/emotion/charastand/parts'/key
-  if versions.get(key)==n and (folder/'meta.json').exists():continue
-  try:
-   if not p:raise ValueError('缺少缓存')
-   with tempfile.TemporaryDirectory(dir=D/'staging') as temp:
-    export(key,p,Path(temp))
-    folder.mkdir(parents=True,exist_ok=True)
-    for f in Path(temp).glob('*.png'):f.replace(folder/f.name)
-    (Path(temp)/'meta.json').replace(folder/'meta.json')
-   versions[key]=n
-  except Exception as exc:errors[key]=str(exc)

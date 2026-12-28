@@ -11,7 +11,7 @@ files={key.lower() for key in m.packs.files}
 missing=set()
 audio=motions=models=messages=0
 def require(path):
- if path.lower() not in files and not Path(path).is_file():missing.add(path)
+ if path.lower() not in files and not (Path('PlayerData/offline')/path).is_file():missing.add(path)
 for p in {p for p,h in m.packs.files.values()}:
  with ZipFile(p) as z:
   for h in set(json.loads(z.read('index.json'))['files'].values()):

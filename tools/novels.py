@@ -2,14 +2,15 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event
 import re
-from catalog import D, R, read, write
+from paths import LOCALE, read, write
 
-CACHE_DIR = D/'locale'
+CACHE_DIR = LOCALE
 
 def prefetch(ids,manifest,progress=print):
  from character_names import digest, fetch, CDN
  stop=Event()
  def one(scene):
+  if stop.is_set():return scene,None,"absent","同步已停止"
   key='novels/hmr_'+scene
   target=CACHE_DIR/(scene+'.json')
   expected=manifest.get(key)
@@ -39,25 +40,9 @@ def prefetch(ids,manifest,progress=print):
    elif kind=='downloaded':failures=0
    versions[scene]=version
    stats[kind]+=1
-   if n%50==0:progress(f'同步翻译 {n}/{len(ids)}')
+   if n%10==0:
+    try:progress(f'同步翻译 {n}/{len(ids)}')
+    except Exception:
+     stop.set()
+     raise
  return versions,errors,stats
-
-def sync_novels(library,scripts,manifest,progress=print):
- rows=library['stories']
- versions,errors,stats=prefetch([s['id'] for s in rows],manifest,progress)
- lines=Counter();fallback={}
- for row in rows:
-  scene=row['id']
-  version=versions[scene]
-  table=read(CACHE_DIR/(scene+'.json'))['table'] if version else {}
-  counts=Counter()
-  for m in scripts[scene]:
-   if m['message']:counts['upstream' if (table.get(m['message']) or '').strip() else 'ja']+=1
-  translated=counts['upstream']
-  lines.update(counts)
-  row.update(translation=version,cn=bool(translated),partial=bool(translated and counts['ja']))
-  stats['upstream' if counts['upstream'] else 'ja']+=1
-  if counts['ja']:fallback[scene]=counts
- library['stats']['cn']=sum(s['cn'] for s in rows)
- write(R/'translations.json',dict(scenes=stats,lines=lines,errors=errors,fallback=fallback))
- progress(f"中文 {library['stats']['cn']}/{len(rows)}，同步失败 {len(errors)}")

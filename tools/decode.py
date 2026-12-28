@@ -1,4 +1,6 @@
-from catalog import *
+from paths import D
+import re
+from collections import defaultdict
 import sys,struct,subprocess,tempfile,math
 sys.path.insert(0,str(D/'tools/lib'))
 import UnityPy,imageio_ffmpeg

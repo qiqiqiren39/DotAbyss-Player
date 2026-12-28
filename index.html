@@ -8,10 +8,19 @@
 </head><body>
 <main class="reader-shell" data-view="characters">
 <section id="characterView" class="module-view">
-<nav id="nav"><button data-tab="首页" class="brand"><i></i> DOT ABYSS</button>
-<button data-tab="首页">首页</button><button data-tab="角色">角色</button><button data-tab="收藏">收藏</button><button data-tab="最近观看">最近观看</button>
+<nav id="nav"><button data-tab="离线库" class="brand"><i></i> DOT ABYSS</button>
+<button data-tab="离线库">离线库</button><button data-tab="游戏扫描">游戏扫描</button><button data-tab="角色">角色</button><button data-tab="收藏">收藏</button><button data-tab="最近观看">最近观看</button>
 <span></span><button data-tab="资源管理">资源管理</button><button data-settings>设置</button></nav>
-<div id="content"><section id="hero"></section><section id="filters"></section><div id="grid">正在读取本地资源…</div></div>
+<div id="content">
+<section id="scanPanel" hidden>
+  <div class="scanTitle"><div><small>DOT ABYSS　 /　 GAME</small><h1>游戏扫描</h1></div><div id="scanCount"></div></div>
+  <p>选择已完成批量下载的游戏目录。扫描后可以直接播放，只有保存到离线库的剧情会长期保留。</p>
+  <div class="actions"><input id="gamePath" aria-label="游戏安装目录" placeholder="自动查找或选择 dotabyss_x_cl 文件夹" spellcheck="false">
+  <button id="browseGame">浏览</button><button class="gold" id="scanGame">扫描游戏</button></div>
+</section>
+<section id="tasks" aria-live="polite" hidden></section>
+<section id="sourceSwitch" hidden><button data-source="offline">离线库</button><button data-source="game">游戏扫描</button></section>
+<section id="hero"></section><section id="filters"></section><section id="bulk" hidden></section><div id="grid">正在读取本地资源…</div></div>
 </section>
 <div hidden><div id="roomView"></div><button id="backToCharactersBtn"></button><button id="languageToggleBtn"></button><button id="roomLanguageToggleBtn"></button><button id="playerNameBtn"></button><button id="roomPlayerNameBtn"></button><div id="storyCount"></div><div id="storyList"></div><div id="characterGrid"></div></div>
 <section id="playView" class="module-view play-pane">

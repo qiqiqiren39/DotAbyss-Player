@@ -4,11 +4,11 @@ from hashlib import md5
 import json
 import re
 from urllib.request import Request, urlopen
-from catalog import  D, R, read, write
+from paths import LOCALE, read, write
 
 MANIFEST = 'https://yaku.ntr.best/api/projects/dotabyss/manifest/zh-Hans'
 CDN = 'https://translation.ntr.best/dotabyss/zh-Hans/'
-SNAPSHOT = D / 'locale/verified.json'
+SNAPSHOT = LOCALE / 'verified.json'
 KEYS = ('static', 'names')
 # Verified against the variant scripts. Never infer a form from the ID order.
 FORMS = {
@@ -38,7 +38,7 @@ def digest(key, data):
 
 
 def fetch(url):
-    with urlopen(Request(url, headers={'User-Agent':'DotAbyssPlayer/2.0', 'Accept':'application/json'}), timeout=8) as response:
+    with urlopen(Request(url, headers={'User-Agent':'DotAbyssPlayer/3.0', 'Accept':'application/json'}), timeout=8) as response:
         return json.loads(response.read())
 
 
@@ -139,18 +139,3 @@ def build(rows, previous, tables, status):
                   missing=missing, changes=changes, anomalies=issues,
                   sameName={k:v for k,v in duplicates.items() if len(v)>1}, characters=index)
     return index, speakers, report
-
-
-def update(library,scripts,progress=print):
-    previous = read(D/'library.json') if (D/'library.json').exists() else {}
-    tables, status, manifest = sync()
-    from novels import sync_novels
-    sync_novels(library, scripts, manifest, progress)
-    index, speakers, report = build(library['stories'], previous.get('characterNames', {}), tables, status)
-    library.update(characterNames=index, speakerNames=speakers if tables else previous.get('speakerNames', {}))
-    path = R/'character-names.json'
-    if path.exists():
-        old = read(path)
-        report['lastChanges'] = {**old.get('lastChanges', {}), **old.get('changes', {}), **report['changes']}
-    write(path, report)
-    print('角色名:', len(index), dict(report['coverage']), status)
