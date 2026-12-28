@@ -41,7 +41,14 @@ try {
     javac -encoding UTF-8 --release 11 -classpath "$platform;$($libs -join ';')" -d out/tmp $src
     jar cf out/tmp/app.jar -C out/tmp org
     & "$bt\d8.bat" --lib $platform --min-api 29 --output out/tmp out/tmp/app.jar @libs
-    & "$bt\aapt2.exe" compile --dir res -o out/tmp/resources.zip
+    Copy-Item -Recurse res out/tmp/res
+    $gameRoot=Split-Path -Parent (Resolve-Path $Vendor).Path
+    $portrait=Join-Path $gameRoot 'data/chara/111901000g'
+    $runtime=Join-Path $gameRoot 'tools/runtime/python.exe'
+    if((Test-Path "$portrait/Body.png") -and (Test-Path $runtime)){
+        & $runtime -B launcher.py $portrait out/tmp/res/drawable-nodpi
+    }
+    & "$bt\aapt2.exe" compile --dir out/tmp/res -o out/tmp/resources.zip
     & "$bt\aapt2.exe" link out/tmp/resources.zip -A out/tmp/assets -I $platform --manifest AndroidManifest.xml -o out/tmp/base.apk
     jar uf out/tmp/base.apk -C out/tmp lib
     foreach($dex in Get-ChildItem out/tmp/classes*.dex){jar uf out/tmp/base.apk -C out/tmp $dex.Name}

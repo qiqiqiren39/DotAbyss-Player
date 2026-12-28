@@ -26,6 +26,7 @@
 !/android/res/drawable/
 !/android/res/drawable/launcher.xml
 !/android/build.ps1
+!/android/launcher.py
 !/android/src/
 !/android/src/*.java
 !/android/tests/

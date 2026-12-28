@@ -94,6 +94,7 @@ public final class Main extends Activity {
 
     @Override protected void onStart() {
         super.onStart();
+        gallery.checkUpdates();
         prefs.registerOnSharedPreferenceChangeListener(listener);
         consumeResult();
     }

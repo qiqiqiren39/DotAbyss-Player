@@ -70,7 +70,6 @@ final class Gallery extends LinearLayout {
         banner.setVisibility(GONE);
         addView(banner);
         updates=new Updates(host,banner);
-        updates.check(false);
         stats=text("正在读取离线库…",12,MUTED);
         stats.setPadding(0,0,0,px(9));addView(stats);
         feature=action("",this::start);
@@ -163,6 +162,7 @@ final class Gallery extends LinearLayout {
         if(!data.roles.containsKey(role))role="";
         refresh();
     }
+    void checkUpdates(){updates.check(false);}
     void invalidateCovers(){covers.invalidate();}
     void close(){tools.cancel();covers.close();}
     private void reset(){refresh();grid.setSelection(0);}

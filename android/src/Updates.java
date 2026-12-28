@@ -27,6 +27,7 @@ final class Updates {
     private String latest()throws Exception{
         HttpsURLConnection c=(HttpsURLConnection)new URL("https://api.github.com/repos/"+REPO+
             "/releases?per_page=100").openConnection();
+        c.setUseCaches(false);
         c.setConnectTimeout(6000);c.setReadTimeout(8000);
         c.setRequestProperty("User-Agent","DotAbyss-Android/"+installed);
         c.setRequestProperty("Accept","application/vnd.github+json");
@@ -57,14 +58,11 @@ final class Updates {
         manual|=request;
         if(request)Toast.makeText(host,"正在检查 GitHub 发布版本…",Toast.LENGTH_SHORT).show();
         if(checking)return;
-        long elapsed=System.currentTimeMillis()-prefs.getLong("checked",0);
-        if(!request&&elapsed>=0&&elapsed<86400000L){show(prefs.getString("tag",""));return;}
         checking=true;
         new Thread(()->{
             String tag=null;
             try{
                 tag=latest();
-                prefs.edit().putString("tag",tag).putLong("checked",System.currentTimeMillis()).apply();
             }catch(Exception ignored){}
             String result=tag;
             host.runOnUiThread(()->{checking=false;show(result);manual=false;});
@@ -80,20 +78,31 @@ final class Updates {
                     tag.isEmpty()?"仓库暂无 Android 正式安装包。":"未发现更高的 Android 正式版本。")
                 .setPositiveButton("知道了",null).setNeutralButton("查看发布页",(d,w)->open(PAGE)).show();
         }
-        if(tag!=null)banner.setVisibility(newer&&!tag.equals(prefs.getString("ignore",""))?TextView.VISIBLE:TextView.GONE);
+        if(tag!=null)banner.setVisibility(newer&&!ignored(tag)?TextView.VISIBLE:TextView.GONE);
         if(newer){
             banner.setText("发现 Android "+ReleaseVersion.parse(tag)+" · 查看更新  ›");
             banner.setOnClickListener(v->prompt(tag));
         }
     }
+    private boolean ignored(String tag){
+        return ReleaseVersion.parse(tag).equals(ReleaseVersion.parse(prefs.getString("ignore","")));
+    }
     private void prompt(String tag){
+        CheckBox skip=new CheckBox(host);
+        FrameLayout row=new FrameLayout(host);
+        row.setPadding(host.dp(18),0,host.dp(18),0);
+        row.addView(skip);
+        skip.setText("不再提示此版本（"+ReleaseVersion.parse(tag)+"）");
+        skip.setChecked(ignored(tag));
+        skip.setOnCheckedChangeListener((button,checked)->{
+            prefs.edit().putString("ignore",checked?ReleaseVersion.parse(tag):"").apply();
+            banner.setVisibility(checked?TextView.GONE:TextView.VISIBLE);
+        });
         new AlertDialog.Builder(host).setTitle("有新版本 "+ReleaseVersion.parse(tag))
             .setMessage("当前 v"+installed+"。可继续使用当前版本，或前往 GitHub 查看说明并下载 APK。")
             .setPositiveButton("前往 GitHub",(d,w)->open(PAGE+"/tag/"+Uri.encode(tag)))
-            .setNegativeButton("稍后",null)
-            .setNeutralButton("跳过此版",(d,w)->{
-                prefs.edit().putString("ignore",tag).apply();banner.setVisibility(TextView.GONE);
-            }).show();
+            .setView(row)
+            .setNegativeButton("稍后",null).show();
     }
     private void open(String url){
         try{host.startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(url)));}

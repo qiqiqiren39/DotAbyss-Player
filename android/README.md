@@ -1,4 +1,4 @@
-# Android 版 1.1.0
+# Android 版 1.1.1
 
 运行环境：Android 11 以上 ARM64。无线调试使用 Android 系统配对，连接固定到本机回环地址。不再安装或调用 Shizuku。Android 10 没有此配对入口。
 
@@ -34,7 +34,7 @@
 
 换机时复制完整 DotAbyss 目录，在新机点「恢复整库」选中该目录。只恢复缺少的分段，已有同编号剧情不覆盖。中断可重试，全部完成后按备份合并播放偏好、收藏、进度。请只导入自己的备份。仅迁移设置可继续使用「导出存档 / 恢复存档」。
 
-启动时后台检查 GitHub 正式发布，成功后缓存 24 小时，也可在管理菜单手动检查。仅提示带 APK 附件、版本高于当前的正式版。支持跳过本版或稍后处理，不下载、不自动安装。发布 Android 更新建议使用 android-v1.2.0 格式标签，附同包名、同签名且 versionCode 递增的 APK。仅有 PC 压缩包的发布会被忽略。
+每次首页进入前台时检查 GitHub 正式发布，同一时间的请求合并，也可从「管理 → 检查更新」手动检查。仅提示带 APK 附件、版本高于当前的正式版。点更新横幅后可勾选「不再提示此版本」，只隐藏该版本的自动提醒，手动检查仍可查看并取消勾选。支持稍后处理，不下载、不自动安装。发布 Android 更新建议使用 android-v1.2.0 格式标签，附同包名、同签名且 versionCode 递增的 APK。仅有 PC 压缩包的发布会被忽略。
 
 ## 离线库
 
@@ -71,7 +71,7 @@
 用 javac 编译 src 下 CacheAccess、Importer、OfflineStore、ArchiveCheck、UnityBundle 以及 tests/Check.java，运行 org.dotabyss.player.Check，唯一参数为独立临时目录，按游戏包名分目录放 com.unity.addressables 和 UnityCache/Shared 样本。测试会在该临时目录中写入 offline，处理旧缓存和暂存目录，勿指向用户数据。每次测试使用新临时目录，退出后删除本次样本。
 
 
-native.ps1 固定 vgmstream 提交和 texture2ddecoder 1.0.6 的源码包哈希。首次构建下载并编译，后续复用 out/native。许可随 APK 的 assets/vgmstream.txt、texture2ddecoder.txt 和 THIRD_PARTY.md 提供。应用不含游戏素材。
+native.ps1 固定 vgmstream 提交和 texture2ddecoder 1.0.6 的源码包哈希。首次构建下载并编译，后续复用 out/native。许可随 APK 的 assets/vgmstream.txt、texture2ddecoder.txt 和 THIRD_PARTY.md 提供。若 vendor 同级有 data/chara/111901000g 立绘及 tools/runtime/python.exe（含 Pillow），构建时使用阿库娅立绘生成黑黄自适应图标，其他环境使用默认矢量图标。原始立绘不纳入仓库。
 
 离线库和对白测试：在仓库根目录运行以下命令。
 
