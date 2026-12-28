@@ -64,6 +64,8 @@
 
 ## 开发
 
+正式发布运行 `./android/build.ps1 -Release`，按需指定 `-Vendor` 和 `-SigningDir`。Windows 默认签名目录为当前用户的 `%LOCALAPPDATA%\DotAbyssPlayer\Signing`，包含 release.p12、lineage.bin 和使用当前用户 DPAPI 保护的 password.dpapi。检测到该目录时本地构建也使用发布签名。正式构建缺少签名材料时直接停止。换机前应独立安全备份密钥、密码和签名历史，不能只复制 DPAPI 文件。不要将签名材料放进仓库。
+
 使用 Android SDK 37、Build Tools 36.0.0、NDK 28.2.13676358、CMake 3.22.1、JDK 17、PowerShell 7.4+。按根目录 BUILD.md 准备 vendor 的三个 JS 文件（也可用 -Vendor 传入目录绝对路径）。若 vendor 的同级目录有 PC 播放器的 library.json，构建时仅提取 characterNames 和 speakerNames 名称索引；缺失时显示角色编号。运行 ./android/build.ps1，可通过 -Sdk 指定 SDK。out 目录不入库，保留本机测试密钥供覆盖安装，不能用作发布签名。仅保留当前及一个旧 APK。
 
 构建脚本固定依赖 URL 和 SHA-256：libadb-android 3.1.1、spake2-android 2.2.1、Conscrypt Android 2.5.3、Bouncy Castle 1.81。第三方源代码与许可见 https://github.com/MuntashirAkon/libadb-android 、https://github.com/MuntashirAkon/spake2-java 、https://github.com/google/conscrypt 和 https://github.com/bcgit/bc-java 。

@@ -1,5 +1,11 @@
 # 深渊放映室 · DotAbyss Player
 
+**[Android 1.1.1 下载](https://github.com/qiqiqiren39/DotAbyss-Player/releases/tag/android-v1.1.1)** · [安卓使用及构建说明](android/README.md)
+
+Android 11 及以上 ARM64 设备可通过本机无线调试一键导入已下载的游戏缓存。导入后可离线播放、按角色连播、管理收藏、同步上游中文和迁移整库。
+
+## Windows
+
 Windows x64 本地剧情播放器。使用已安装的 PC 游戏缓存导入剧情，支持 Live2D、角色检索、收藏、断点续播、中日文切换和增量更新。
 
 **[下载最新版](https://github.com/qiqiqiren39/DotAbyss-Player/releases/latest)** · [使用说明](使用说明.md) · [构建说明](BUILD.md) · [第三方组件](THIRD_PARTY.md)

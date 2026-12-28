@@ -1,4 +1,5 @@
-param([string]$Sdk='D:\agent\bin\localzh\android-sdk', [string]$Vendor="$PSScriptRoot/../vendor")
+param([string]$Sdk='D:\agent\bin\localzh\android-sdk', [string]$Vendor="$PSScriptRoot/../vendor",
+      [string]$SigningDir="$env:LOCALAPPDATA\DotAbyssPlayer\Signing", [switch]$Release)
 $ErrorActionPreference='Stop'
 $PSNativeCommandUseErrorActionPreference=$true
 Push-Location $PSScriptRoot
@@ -53,11 +54,22 @@ try {
     jar uf out/tmp/base.apk -C out/tmp lib
     foreach($dex in Get-ChildItem out/tmp/classes*.dex){jar uf out/tmp/base.apk -C out/tmp $dex.Name}
     & "$bt\zipalign.exe" -f 4 out/tmp/base.apk out/tmp/aligned.apk
-    $key='out/local-test.jks'
-    if(!(Test-Path $key)){
-        keytool -genkeypair -keystore $key -alias local -storepass android -keypass android -dname 'CN=DotAbyss Local Test' -keyalg RSA -keysize 3072 -validity 10000
+    if($Release -or (Test-Path -LiteralPath $SigningDir)){
+        $secret=Get-Content -LiteralPath "$SigningDir/password.dpapi" | ConvertTo-SecureString
+        try{
+            $env:DOTABYSS_SIGN_PASS=[System.Net.NetworkCredential]::new('', $secret).Password
+            & "$bt\apksigner.bat" sign --v1-signing-enabled false --v2-signing-enabled false --v4-signing-enabled false --rotation-min-sdk-version 28 --lineage "$SigningDir/lineage.bin" --ks "$SigningDir/release.p12" --ks-pass env:DOTABYSS_SIGN_PASS --out out/tmp/test.apk out/tmp/aligned.apk
+        }finally{
+            $env:DOTABYSS_SIGN_PASS=$null
+            $secret.Dispose()
+        }
+    }else{
+        $key='out/local-test.jks'
+        if(!(Test-Path $key)){
+            keytool -genkeypair -keystore $key -alias local -storepass android -keypass android -dname 'CN=DotAbyss Local Test' -keyalg RSA -keysize 3072 -validity 10000
+        }
+        & "$bt\apksigner.bat" sign --ks $key --ks-pass pass:android --out out/tmp/test.apk out/tmp/aligned.apk
     }
-    & "$bt\apksigner.bat" sign --ks $key --ks-pass pass:android --out out/tmp/test.apk out/tmp/aligned.apk
     & "$bt\apksigner.bat" verify out/tmp/test.apk
     if(Test-Path out/DotAbyss.apk){Copy-Item out/DotAbyss.apk out/previous.apk -Force}
     Move-Item out/tmp/test.apk out/DotAbyss.apk -Force

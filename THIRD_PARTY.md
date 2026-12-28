@@ -4,4 +4,4 @@
 
 便携包使用 CPython 3.13、UnityPy、Pillow、vgmstream 及其依赖。许可文本见 tools/runtime/LICENSE.txt、tools/vgm/COPYING 及 tools/lib 下各发行包的 dist-info 目录。第三方组件遵循各自许可。
 
-汉化数据来源：AbyssMod / LocaleHub（在线更新时获取）。游戏、角色与翻译分别属于其权利人，发布包不含游戏资源或汉化词库。
+汉化数据来源：AbyssMod / LocaleHub（在线更新时获取）。游戏、角色与翻译分别属于其权利人。Android 版图标使用阿库娅立绘，包含角色和说话人名称索引。安装包不包含剧情、模型、语音或对白词库。
